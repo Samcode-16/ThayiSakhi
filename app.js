@@ -1,0 +1,885 @@
+// ThayiSakhi app (Kannada + English): bilingual speech parser + Sarvam 16kHz WAV / Web Speech + modern healthcare UI
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const seed = () => [
+  { id: 1, name: 'ಲಕ್ಷ್ಮಿ', nameEn: 'Lakshmi', day: 3, hist: [{ d: 'ದಿನ 2', signs: ['fever'], tri: 'yel', txt: '', temp: '100.2' }], ref: false },
+  { id: 2, name: 'ಸುನೀತಾ', nameEn: 'Sunitha', day: 14, hist: [{ d: 'ದಿನ 7', signs: [], tri: 'grn', txt: '', temp: '98.4' }], ref: false },
+  { id: 3, name: 'ಗೀತಾ', nameEn: 'Geetha', day: 28, hist: [{ d: 'ದಿನ 20', signs: ['feed', 'bleed'], tri: 'red', txt: '', temp: '99.0' }], ref: true }
+];
+
+const stored = JSON.parse(localStorage.getItem('ts') || 'null');
+const S = {
+  lang: (stored && stored.lang === 'en') ? 'en' : 'kn',
+  mothers: (stored && Array.isArray(stored.mothers) && stored.mothers.length) ? stored.mothers : seed(),
+  screen: 'home',
+  mr: null,
+  sr: null,
+  busy: false,
+  sec: 0,
+  fails: 0,
+  hasServerStt: null,
+  d: null,
+  cur: null,
+  vs: [],
+  v: { temp: '', wt: '', bp: '', txt: '' },
+  filter: 'all',
+  q: '',
+  showAdd: false
+};
+L = STRINGS[S.lang] || STRINGS.kn;
+
+const getLocale = () => LOCALES[S.lang] || 'kn-IN';
+const t = k => (STRINGS[S.lang] && STRINGS[S.lang][k]) || STRINGS.kn[k] || '';
+const dispName = m => (S.lang === 'en' && m.nameEn) ? m.nameEn : m.name;
+const fmtDay = d => S.lang === 'en' ? String(d).replace(/^ದಿನ\s*/i, 'Day ') : String(d).replace(/^Day\s*/i, 'ದಿನ ');
+const save = () => {
+  localStorage.setItem('ts', JSON.stringify({ lang: S.lang, mothers: S.mothers }));
+  fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asha: 'asha1', mothers: S.mothers }) }).catch(() => {});
+};
+window.setLang = lang => {
+  const next = lang === 'en' ? 'en' : 'kn';
+  if (S.lang === next) return;
+  stopVoice(true);
+  S.lang = next;
+  L = STRINGS[next];
+  if (document.documentElement) document.documentElement.lang = next;
+  document.title = t('docTitle');
+  save();
+  draw();
+};
+const toast = m => {
+  const e = $('#toast');
+  e.textContent = m;
+  e.style.display = 'block';
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => (e.style.display = 'none'), 3500);
+};
+const go = s => { stopVoice(true); S.screen = s; draw(); if (window.scrollTo) window.scrollTo(0, 0); };
+const speak = x => {
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(x);
+    u.lang = getLocale();
+    u.rate = 0.88;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+};
+const triage = sg => sg.some(s => RED.includes(s)) ? 'red' : sg.length ? 'yel' : 'grn';
+const lastTri = m => m.hist.length ? m.hist[m.hist.length - 1].tri : 'grn';
+const ord = { red: 0, yel: 1, grn: 2 };
+
+// ---------- Crisp Custom Healthcare SVG Icons ----------
+const SVG = {
+  logo: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 20.5s-7.5-4.7-7.5-10.1C4.5 7.4 6.8 5 9.5 5c1.5 0 2.4.7 2.5 1.2.1-.5 1-1.2 2.5-1.2 2.7 0 5 2.4 5 5.4 0 5.4-7.5 10.1-7.5 10.1z" fill="#F4A236"/><path d="M12 9.5v5M9.5 12h5" stroke="#0A4244" stroke-width="2" stroke-linecap="round"/></svg>`,
+  back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  chev: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
+  mic: `<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3" fill="rgba(255,255,255,0.22)"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path d="M12 19v3M8 22h8"/></svg>`,
+  stop: `<svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>`,
+  busy: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`,
+  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`,
+  checkLg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`,
+  xLg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`,
+  speaker: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>`,
+  shield: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0F5C5E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  phone: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`,
+  search: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>`,
+  plus: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  doc: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>`,
+  print: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>`,
+  dl: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>`,
+  info: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>`,
+  temp: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.1" stroke-linecap="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>`,
+  wt: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F5C5E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 9a4 4 0 0 1 8 0"/><path d="M12 10l2-2"/></svg>`,
+  bp: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D92D20" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 7-4-14-3 7H2"/></svg>`,
+  alert: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>`,
+  visitIcon: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></svg>`,
+  safeIcon: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>`
+};
+
+// Custom duotone medical icons for each of the 7 danger signs
+const SVG_SIGN = {
+  bleed: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M12 2.5C12 2.5 6 9.5 6 14a6 6 0 0 0 12 0c0-4.5-6-11.5-6-11.5z" fill="#FEE2E2" stroke="#D92D20" stroke-width="2" stroke-linejoin="round"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5" stroke="#D92D20" stroke-width="2" stroke-linecap="round"/></svg>`,
+  fever: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M14 14.76V4a2 2 0 0 0-4 0v10.76a4 4 0 1 0 4 0z" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/><circle cx="12" cy="17.5" r="1.5" fill="#D92D20"/><path d="M12 10v6" stroke="#D92D20" stroke-width="2" stroke-linecap="round"/></svg>`,
+  head: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="2"/><path d="M9 10l2 2-2 2M15 10l-2 2 2 2" stroke="#B91C1C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2v2M4.9 4.9l1.4 1.4M19.1 4.9l-1.4 1.4" stroke="#D97706" stroke-width="2" stroke-linecap="round"/></svg>`,
+  feed: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M10 3h4v2l2 2.5V19a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V7.5L10 5V3z" fill="#E6F4F1" stroke="#0F5C5E" stroke-width="2" stroke-linejoin="round"/><path d="M9 12h6M9 15h3" stroke="#0F5C5E" stroke-width="1.8" stroke-linecap="round"/><path d="M17 5l3 3M20 5l-3 3" stroke="#D92D20" stroke-width="2" stroke-linecap="round"/></svg>`,
+  breath: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M12 4v6M12 10c-2 0-6 1.2-7 5.5-.5 2.2 1 3.5 2.8 3.5 1.8 0 3.2-1.2 3.2-3.5V10zM12 10c2 0 6 1.2 7 5.5.5 2.2-1 3.5-2.8 3.5-1.8 0-3.2-1.2-3.2-3.5V10z" fill="#E0F2FE" stroke="#0369A1" stroke-width="1.9" stroke-linejoin="round"/></svg>`,
+  fits: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#FEF2F2" stroke="#D92D20" stroke-width="2"/><path d="M13 6l-4 7h4l-2 5 5-7h-4l1-5z" fill="#F59E0B" stroke="#B45309" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
+  jaun: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="6" fill="#FEF08A" stroke="#CA8A04" stroke-width="2"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke="#CA8A04" stroke-width="2" stroke-linecap="round"/></svg>`
+};
+
+// ---------- Audio Meters & Voice Input (Sarvam 16kHz WAV or live kn-IN Web Speech) ----------
+let meterTimer = null, secTimer = null, audioCtx = null, liveStream = null;
+
+function stopMeters() {
+  clearInterval(meterTimer); meterTimer = null;
+  clearInterval(secTimer); secTimer = null;
+  if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+  if (liveStream) { liveStream.getTracks().forEach(x => x.stop()); liveStream = null; }
+}
+
+function startTimers(stream) {
+  S.sec = 0;
+  clearInterval(secTimer);
+  secTimer = setInterval(() => {
+    S.sec++;
+    const tm = $('#vtimer');
+    if (tm) tm.textContent = `0:${String(S.sec).padStart(2, '0')}`;
+  }, 1000);
+
+  if (!stream) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    audioCtx = new AC();
+    const src = audioCtx.createMediaStreamSource(stream);
+    const an = audioCtx.createAnalyser();
+    an.fftSize = 256;
+    src.connect(an);
+    const buf = new Uint8Array(an.frequencyBinCount);
+    meterTimer = setInterval(() => {
+      an.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+      const pct = Math.min(100, Math.max(10, Math.round((peak / 64) * 100)));
+      const bar = $('#vbar');
+      if (bar) bar.style.width = pct + '%';
+    }, 65);
+  } catch (e) {}
+}
+
+function stopVoice(silent = false) {
+  stopMeters();
+  if (S.mr) {
+    if (silent) S.mr.onstop = null;
+    try { S.mr.stop(); } catch (e) {}
+    S.mr = null;
+  }
+  if (S.sr) {
+    if (silent) { S.sr.onresult = null; S.sr.onerror = null; S.sr.onend = null; }
+    try { S.sr.stop(); } catch (e) {}
+    S.sr = null;
+  }
+  if (silent) S.busy = false;
+}
+
+function pickKannadaAlt(result) {
+  let best = result[0]?.transcript || '';
+  let bestScore = -1;
+  for (let i = 0; i < result.length; i++) {
+    const tx = (result[i].transcript || '').trim();
+    if (!tx) continue;
+    let score = 0;
+    if (/[\u0C80-\u0CFF]/.test(tx)) score += 10;
+    if (SIGNS.some(s => KW[s].test(tx)) || EMERG.test(tx)) score += 20;
+    score += (result[i].confidence || 0);
+    if (score > bestScore) { bestScore = score; best = tx; }
+  }
+  return best;
+}
+
+function webSR(cb, draftTargetId) {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) { fail(); return; }
+  const r = new R();
+  S.sr = r;
+  r.lang = getLocale();
+  r.interimResults = true;
+  r.maxAlternatives = 3;
+  let finalTx = '';
+  startTimers(null);
+  draw();
+  r.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalTx += ' ' + pickKannadaAlt(e.results[i]);
+      else interim += e.results[i][0].transcript;
+    }
+    const live = (finalTx + ' ' + interim).trim();
+    const box = draftTargetId ? $('#' + draftTargetId) : null;
+    if (box && live) box.value = live;
+  };
+  r.onerror = () => { stopMeters(); S.sr = null; fail(); };
+  r.onend = () => {
+    stopMeters();
+    const wasActive = !!S.sr;
+    S.sr = null;
+    const tx = finalTx.trim();
+    if (tx) { S.fails = 0; draw(); cb(tx); }
+    else if (wasActive) fail();
+    else draw();
+  };
+  try { r.start(); } catch (e) { stopMeters(); S.sr = null; fail(); }
+}
+
+function fail() {
+  S.busy = false;
+  S.fails++;
+  toast(t('noasr'));
+  if (S.fails >= 2 && S.d) S.d.icons = true;
+  draw();
+}
+
+async function toWav16k(blob) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!AC || !OAC) return { blob, type: blob.type || 'audio/webm' };
+  const ctx = new AC();
+  try {
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const targetRate = 16000;
+    const len = Math.max(1, Math.ceil(buf.duration * targetRate));
+    const off = new OAC(1, len, targetRate);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start(0);
+    const rendered = await off.startRendering();
+    const ch = rendered.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+    const rms = Math.sqrt(sum / ch.length);
+    if (ch.length < 4000 || rms < 0.002) return null;
+    const wav = new ArrayBuffer(44 + ch.length * 2);
+    const v = new DataView(wav);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + ch.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, targetRate, true); v.setUint32(28, targetRate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, ch.length * 2, true);
+    for (let i = 0; i < ch.length; i++) {
+      const s = Math.max(-1, Math.min(1, ch[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return { blob: new Blob([wav], { type: 'audio/wav' }), type: 'audio/wav' };
+  } catch (e) {
+    return { blob, type: blob.type || 'audio/webm' };
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
+async function rec(cb, draftTargetId = 'tx') {
+  if (S.busy) return;
+  if (S.mr) { S.mr.stop(); return; }
+  if (S.sr) { S.sr.stop(); return; }
+
+  if (S.hasServerStt === false || !navigator.mediaDevices || !window.MediaRecorder) {
+    return webSR(cb, draftTargetId);
+  }
+
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({
+      audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true, channelCount: 1 }
+    });
+    liveStream = st;
+    const ch = [], mr = new MediaRecorder(st);
+    S.mr = mr;
+    mr.ondataavailable = e => ch.push(e.data);
+    mr.onstop = async () => {
+      stopMeters();
+      S.mr = null;
+      const raw = new Blob(ch, { type: mr.mimeType });
+      if (raw.size < 2500) { fail(); return; }
+      S.busy = true;
+      draw();
+      const enc = await toWav16k(raw);
+      if (!enc) { fail(); return; }
+      try {
+        const r = await fetch('/api/stt?lang=' + S.lang, { method: 'POST', headers: { 'Content-Type': enc.type }, body: enc.blob });
+        const j = await r.json();
+        S.busy = false;
+        if (r.status === 501) {
+          S.hasServerStt = false;
+          toast(t('browserVoice'));
+          return webSR(cb, draftTargetId);
+        }
+        if (j.text) {
+          S.fails = 0;
+          draw();
+          cb(j.text);
+        } else {
+          webSR(cb, draftTargetId);
+        }
+      } catch (e) {
+        S.busy = false;
+        webSR(cb, draftTargetId);
+      }
+    };
+    mr.start();
+    startTimers(st);
+    draw();
+    setTimeout(() => S.mr && S.mr.stop(), 20000);
+  } catch (e) {
+    toast(t('micBlocked'));
+    S.fails = 2;
+    if (S.d) S.d.icons = true;
+    draw();
+  }
+}
+
+const isLive = () => !!(S.mr || S.sr);
+
+function voiceWidget(onMicFn, draftId, placeholder, value, demoKey, onApplyFn, applyLabel, autoDemo = false) {
+  const live = isLive(), busy = S.busy;
+  return `<div class="voice-studio">
+    <div class="mic-stage ${live ? 'is-live' : ''}">
+      <div class="mic-ring"></div>
+      <button class="mic-btn ${live ? 'live' : ''} ${busy ? 'busy' : ''}" aria-label="${t('speak')}" onclick="${onMicFn}">
+        ${busy ? SVG.busy : (live ? SVG.stop : SVG.mic)}
+      </button>
+    </div>
+    <p class="vstatus">${busy ? t('busy') : (live ? t('rec') : t('speak'))}</p>
+    <p class="vsub">${live ? t('stopRec') : t('voiceTip')}</p>
+    ${live ? `<div class="vmeter-wrap"><div class="vmeter"><i id="vbar"></i></div><span id="vtimer" class="vtimer">0:${String(S.sec).padStart(2, '0')}</span></div>` : ''}
+    <textarea id="${draftId}" lang="${S.lang}" rows="2" placeholder="${placeholder}" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();${onApplyFn}}">${esc(value || '')}</textarea>
+    <div class="row" style="margin-top:10px">
+      <button class="btn n sm" onclick="$('#${draftId}').value=L['${demoKey}']${autoDemo ? ';' + onApplyFn : ''}">${t('demo')}</button>
+      <button class="btn sm" onclick="${onApplyFn}">${applyLabel} ${SVG.chev}</button>
+    </div>
+  </div>`;
+}
+
+// ---------- Shared UI Builders ----------
+function backTarget() {
+  if (S.screen === 'mother' || S.screen === 'report') return 'asha';
+  return 'home';
+}
+
+const head = () => `<header class="topbar">
+  <div class="topbar-wrap">
+    <div class="brand-left">
+      ${S.screen !== 'home' ? `<button class="icon-btn" aria-label="${t('back')}" onclick="go('${backTarget()}')">${SVG.back}</button>` : ''}
+      <button class="brand-btn" onclick="go('home')">
+        <span class="brand-mark"><img src="/assets/logo.png" alt="${t('appName')}"></span>
+        <span>
+          <span class="brand-title">${t('appName')}</span>
+          <span class="brand-sub">${t('tag')} · ${t('langName')}</span>
+        </span>
+      </button>
+    </div>
+    <div class="topbar-right">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button class="lang-btn ${S.lang === 'kn' ? 'active' : ''}" onclick="setLang('kn')">ಕನ್ನಡ</button>
+        <button class="lang-btn ${S.lang === 'en' ? 'active' : ''}" onclick="setLang('en')">EN</button>
+      </div>
+      <span class="engine-pill" title="${S.hasServerStt ? t('engSarvam') : t('engBrowser')}"><span class="live-dot"></span><span>${S.hasServerStt ? t('engSarvam') : t('engBrowser')}</span></span>
+    </div>
+  </div>
+</header>`;
+
+const signCard = (s, sel) => `<button class="sign-card ${sel ? 'sel' : ''}" onclick="tog('${s}')">
+  ${sel ? `<span class="sign-check">${SVG.check}</span>` : ''}
+  <span class="sign-icon-box">${SVG_SIGN[s]}</span>
+  <span>${t('s_' + s)}</span>
+</button>`;
+
+function ambientBackdrop() {
+  return `<div class="ambient-bg" aria-hidden="true">
+    <div class="amb-orb o1"></div>
+    <div class="amb-orb o2"></div>
+    <div class="amb-orb o3"></div>
+    <div class="amb-orb o4"></div>
+    <div class="amb-kolam k1"></div>
+    <div class="amb-kolam k2"></div>
+    <div class="float-sticker s1">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+        <path d="M18 30s-10.5-6.6-10.5-14.2C7.5 11.4 10.8 8 14.8 8c2.1 0 3.1 1 3.2 1.8.1-.8 1.1-1.8 3.2-1.8 4 0 7.3 3.4 7.3 7.8C28.5 23.4 18 30 18 30z" fill="#FB7185" stroke="#E11D48" stroke-width="1.8"/>
+        <path d="M11.5 18h3.2l1.6-3.4 2.4 6.2 1.8-2.8h3.5" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="float-sticker s2">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+        <path d="M6 16a10 10 0 0 1 10-10h4a10 10 0 0 1 0 20h-4l-6 4v-4.8A9.9 9.9 0 0 1 6 16z" fill="#FDE68A" stroke="#D97706" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M13 16v0M18 13v6M23 14.5v3" stroke="#B45309" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="float-sticker s3">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+        <rect x="7" y="11" width="22" height="17" rx="5" fill="#99F6E4" stroke="#0F5C5E" stroke-width="1.8"/>
+        <path d="M14 11V8a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v3" stroke="#0F5C5E" stroke-width="1.8"/>
+        <path d="M18 15.5v8M14 19.5h8" stroke="#0F5C5E" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="float-sticker s4">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+        <circle cx="18" cy="18" r="7" fill="#FBBF24" stroke="#D97706" stroke-width="1.6"/>
+        <path d="M18 5v3M18 28v3M5 18h3M28 18h3M8.8 8.8l2.2 2.2M25 25l2.2 2.2M8.8 27.2l2.2-2.2M25 11l2.2-2.2" stroke="#4F46E5" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>`;
+}
+
+function draw() {
+  if (document.documentElement) document.documentElement.lang = S.lang;
+  document.title = t('docTitle');
+  const v = { home, mom, asha, mother, report }[S.screen]();
+  $('#app').innerHTML = ambientBackdrop() + head() + '<main class="shell">' + v + '</main>';
+}
+
+// ---------- Home Screen ----------
+function home() {
+  const total = S.mothers.length;
+  const urgent = S.mothers.filter(m => lastTri(m) !== 'grn').length;
+  return `<section class="hero-card">
+    <div class="hero-copy">
+      <div class="hero-brand-row">
+        <span class="hero-logo-seal"><img src="/assets/logo.png" alt="${t('appName')}"></span>
+        <span class="kicker-pill">${SVG.shield} ${t('careBadge')}</span>
+      </div>
+      <h2 class="hero-title">${t('heroTitle')}</h2>
+      <p class="hero-sub">${t('chooseRole')}</p>
+    </div>
+    <div class="hero-media">
+      <img src="/assets/hero-asha.jpg" alt="${t('heroAlt')}">
+    </div>
+  </section>
+
+  <div class="role-grid">
+    <button class="role-card mom-card" onclick="startMom()">
+      <span class="role-avatar"><img src="/assets/role-mother.jpg" alt="${t('mom')}"></span>
+      <div class="role-body">
+        <b>${t('mom')}</b>
+        <div class="role-meta-pills">
+          <span class="mini-pill" style="background:var(--marigold-soft);color:#B45309">${t('momQuick')}</span>
+        </div>
+      </div>
+      <span class="role-cta">${t('momCta')} ${SVG.chev}</span>
+    </button>
+
+    <button class="role-card asha-card" onclick="go('asha')">
+      <span class="role-avatar"><img src="/assets/role-asha.jpg" alt="${t('asha')}"></span>
+      <div class="role-body">
+        <b>${t('asha')}</b>
+        <div class="role-meta-pills">
+          <span class="mini-pill">${total} ${t('name')}</span>
+          ${urgent ? `<span class="mini-pill alert">${urgent} ${t('needVisit')}</span>` : ''}
+        </div>
+      </div>
+      <span class="role-cta">${t('ashaCta')} ${SVG.chev}</span>
+    </button>
+  </div>
+
+  <div class="trust-strip">
+    <div class="trust-note">${SVG.shield}<span>${t('consent')}</span></div>
+    <a class="emg-link" href="tel:108">${SVG.phone} ${t('call108')}</a>
+  </div>`;
+}
+
+// ---------- Mother Check-in: talk -> ask -> confirm -> result ----------
+function startMom() {
+  S.d = { step: 'talk', text: '', signs: [], q: [], icons: false, temp: '', wt: '', bp: '' };
+  go('mom');
+  speak(t('hello'));
+}
+
+function momSteps(step) {
+  const idx = { talk: 0, ask: 1, confirm: 1, result: 2 }[step] || 0;
+  return `<div class="stepper">${[t('step1'), t('step2'), t('step3')].map((lbl, i) =>
+    `<div class="step-item ${i === idx ? 'on' : (i < idx ? 'done' : '')}">
+      <span class="step-num">${i < idx ? SVG.check : i + 1}</span>
+      <span>${lbl}</span>
+    </div>`).join('')}</div>`;
+}
+
+function mom() {
+  const d = S.d;
+  const bar = momSteps(d.step);
+  if (d.step === 'talk') {
+    return `${bar}
+    <div class="prompt-banner">
+      <p>${t('hello')}</p>
+      <button class="speak-chip" aria-label="${t('listen')}" onclick="speak(L.hello)">${SVG.speaker}</button>
+    </div>
+    ${voiceWidget("rec(heard,'tx')", 'tx', t('type'), d.text, 'demoT', "heard($('#tx').value)", t('next'))}
+    <div class="panel">
+      <p class="hint">${t('pics')}</p>
+      <div class="sign-grid">${SIGNS.map(s => signCard(s, d.signs.includes(s))).join('')}</div>
+      ${(d.icons || d.signs.length) ? `<button class="btn y lg" style="width:100%;margin-top:16px" onclick="heard('')">${t('next')} ${SVG.chev}</button>` : ''}
+    </div>`;
+  }
+  if (d.step === 'ask') {
+    const s = d.q[0];
+    return `${bar}
+    <div class="ask-card">
+      <div class="ask-icon-box">${SVG_SIGN[s]}</div>
+      <h2>${t('s_' + s)}</h2>
+      <p>${t('ask')}</p>
+      <button class="speak-chip" style="margin:14px auto 0" aria-label="${t('listen')}" onclick="speak(t('s_${s}') + '? ' + t('ask'))">${SVG.speaker}</button>
+    </div>
+    <div class="row">
+      <button class="btn y lg" onclick="ans(true)">${SVG.checkLg} ${t('yes')}</button>
+      <button class="btn n lg" onclick="ans(false)">${SVG.xLg} ${t('no')}</button>
+    </div>`;
+  }
+  if (d.step === 'confirm') {
+    const vTags = [
+      d.temp ? `${SVG.temp} ${esc(d.temp)}°F` : '',
+      d.wt ? `${SVG.wt} ${esc(d.wt)} ${t('kgUnit')}` : '',
+      d.bp ? `${SVG.bp} ${esc(d.bp)}` : ''
+    ].filter(Boolean);
+    return `${bar}<div class="panel">
+      <p class="hint">${t('heard')}:</p>
+      ${d.text ? `<div class="quote-box">“${esc(d.text)}”</div>` : ''}
+      ${vTags.length ? `<div class="tags">${vTags.map(x => `<span class="tag">${x}</span>`).join('')}</div>` : ''}
+      ${d.signs.length
+        ? `<div class="sign-grid" style="margin-top:12px">${d.signs.map(s => signCard(s, 1)).join('')}</div>`
+        : `<div class="tags" style="margin-top:10px"><span class="tag" style="background:var(--leaf-soft);color:var(--leaf);border-color:var(--leaf-border)">${SVG.check} ${t('none')}</span></div>`}
+      <p class="section-prompt" style="margin:18px 0 12px">${t('ok')}</p>
+      <div class="row">
+        <button class="btn y lg" onclick="finish()">${SVG.checkLg} ${t('yes')}</button>
+        <button class="btn n lg" onclick="S.d.step='talk';draw()">${SVG.xLg} ${t('no')}</button>
+      </div>
+    </div>`;
+  }
+  const tri = d.tri, M = { red: 'redM', yel: 'yelM', grn: 'grnM' }[tri];
+  const triIcon = { red: SVG.alert, yel: SVG.visitIcon, grn: SVG.safeIcon }[tri];
+  return `${bar}
+  <div class="tri-card t-${tri}">
+    <div class="tri-head">
+      <span class="tri-icon">${triIcon}</span>
+      <h2>${t(tri)}</h2>
+    </div>
+    <p>${t(M)}</p>
+  </div>
+  ${tri === 'red' ? `<a href="tel:108"><button class="call108-btn">${SVG.phone} ${t('call108')}</button></a>` : ''}
+  <div class="disclaimer-box">${SVG.info}<span>${t('note')}</span></div>
+  <button class="btn lg" style="width:100%" onclick="go('home')">${t('back')}</button>`;
+}
+
+window.tog = s => {
+  if (S.screen === 'mother') {
+    S.vs = S.vs || [];
+    const i = S.vs.indexOf(s);
+    i < 0 ? S.vs.push(s) : S.vs.splice(i, 1);
+    draw();
+    return;
+  }
+  const a = S.d.signs, i = a.indexOf(s);
+  i < 0 ? a.push(s) : a.splice(i, 1);
+  draw();
+};
+
+window.heard = x => {
+  const d = S.d;
+  const txt = (x || $('#tx')?.value || '').trim();
+  if (!txt && !d.signs.length && !d.icons) { fail(); return; }
+  if (txt) {
+    d.text = txt;
+    const p = parseSpeech(txt);
+    p.signs.forEach(s => !d.signs.includes(s) && d.signs.push(s));
+    if (p.temp) d.temp = p.temp;
+    if (p.wt) d.wt = p.wt;
+    if (p.bp) d.bp = p.bp;
+    if (p.emerg) { d.signs.push('bleed'); return finish(); }
+  }
+  d.q = ['bleed', 'fever', 'feed', 'breath'].filter(s => !d.signs.includes(s));
+  d.step = d.icons ? 'confirm' : 'ask';
+  if (!d.q.length) d.step = 'confirm';
+  draw();
+  if (d.step === 'ask') speak(t('s_' + d.q[0]) + '? ' + t('ask'));
+};
+
+window.ans = y => {
+  const d = S.d, s = d.q.shift();
+  if (y) d.signs.push(s);
+  if (d.q.length) { draw(); speak(t('s_' + d.q[0])); }
+  else { d.step = 'confirm'; draw(); speak(t('ok')); }
+};
+
+window.finish = () => {
+  const d = S.d;
+  d.signs = [...new Set(d.signs)];
+  d.tri = triage(d.signs);
+  d.step = 'result';
+  const m = S.mothers[0];
+  m.hist.push({
+    d: t('day') + ' ' + m.day,
+    signs: d.signs,
+    tri: d.tri,
+    txt: d.text,
+    ...(d.temp ? { temp: d.temp } : {}),
+    ...(d.wt ? { wt: d.wt } : {}),
+    ...(d.bp ? { bp: d.bp } : {})
+  });
+  save();
+  draw();
+  speak(t({ red: 'redM', yel: 'yelM', grn: 'grnM' }[d.tri]));
+};
+
+// ---------- ASHA Dashboard ----------
+function openMother(id) {
+  S.cur = id;
+  S.vs = [];
+  S.v = { temp: '', wt: '', bp: '', txt: '' };
+  go('mother');
+}
+
+window.setFilter = f => {
+  S.filter = f;
+  draw();
+};
+
+window.toggleAddForm = () => {
+  S.showAdd = !S.showAdd;
+  draw();
+};
+
+window.addMotherRecord = () => {
+  const name = ($('#new-name')?.value || '').trim();
+  const day = Number($('#new-day')?.value || 1);
+  if (!name) { toast(t('motherName')); return; }
+  const id = Math.max(0, ...S.mothers.map(m => m.id)) + 1;
+  S.mothers.unshift({ id, name, day: Math.max(1, Math.round(day) || 1), hist: [], ref: false });
+  S.showAdd = false;
+  save();
+  toast('✔ ' + name);
+  draw();
+};
+
+function filteredMothers() {
+  const q = (S.q || '').trim().toLowerCase();
+  return [...S.mothers]
+    .sort((a, b) => ord[lastTri(a)] - ord[lastTri(b)])
+    .filter(m => S.filter === 'all' || lastTri(m) === S.filter)
+    .filter(m => !q || m.name.toLowerCase().includes(q) || (m.nameEn && m.nameEn.toLowerCase().includes(q)));
+}
+
+function renderMotherCards() {
+  const ms = filteredMothers();
+  if (!ms.length) return `<div class="empty-state">${t('noMatch')}</div>`;
+  return ms.map(m => {
+    const tri = lastTri(m);
+    const last = m.hist[m.hist.length - 1];
+    const signsTxt = last?.signs?.length ? last.signs.map(s => t('s_' + s)).join(', ') : '';
+    const extra = [last?.temp ? last.temp + '°F' : '', last?.bp || '', signsTxt].filter(Boolean).join(' · ');
+    const name = dispName(m);
+    const initial = (name || '?').trim().charAt(0);
+    return `<div class="patient-card" onclick="openMother(${m.id})">
+      <span class="patient-avatar av-${tri}">${esc(initial)}</span>
+      <div class="patient-main">
+        <div class="patient-row1">
+          <b>${esc(name)}</b>
+          <span class="day-pill">${t('day')} ${m.day}</span>
+          ${m.ref ? `<span class="ref-pill">${t('refd')}</span>` : ''}
+        </div>
+        <div class="patient-sub">${extra ? esc(extra) : t('noVisits')}</div>
+      </div>
+      <span class="status-pill sp-${tri}">${t(tri)}</span>
+    </div>`;
+  }).join('');
+}
+
+window.onSearchInput = val => {
+  S.q = val;
+  const el = $('#mother-list');
+  if (el) el.innerHTML = renderMotherCards();
+};
+
+function asha() {
+  const all = S.mothers;
+  const cnt = k => all.filter(m => lastTri(m) === k).length;
+  return `<div class="dash-top">
+    <h2 class="dash-title">${t('dash')}</h2>
+    <div class="dash-actions">
+      <button class="btn n sm" onclick="toggleAddForm()">${SVG.plus} ${t('addMother')}</button>
+      <button class="btn sm" onclick="go('report')">${SVG.doc} ${t('rep')}</button>
+    </div>
+  </div>
+
+  ${S.showAdd ? `<div class="panel" style="border-color:var(--teal-border)">
+    <p class="hint">${t('addMother')}</p>
+    <div class="row" style="margin-bottom:10px">
+      <input id="new-name" placeholder="${t('motherNamePh')}" aria-label="${t('motherName')}">
+      <input id="new-day" type="number" min="1" max="180" value="1" style="max-width:120px" aria-label="${t('postpartumDay')}">
+    </div>
+    <div class="row">
+      <button class="btn sm y" onclick="addMotherRecord()">${t('addSave')}</button>
+      <button class="btn sm n" onclick="toggleAddForm()">${t('cancel')}</button>
+    </div>
+  </div>` : ''}
+
+  <div class="filter-grid">
+    <button class="kpi-btn ${S.filter === 'all' ? 'active' : ''}" onclick="setFilter('all')">
+      <b style="color:var(--teal-dark)">${all.length}</b>
+      <span>${t('filterAll')}</span>
+    </button>
+    <button class="kpi-btn k-red ${S.filter === 'red' ? 'active' : ''}" onclick="setFilter('red')">
+      <b style="color:var(--red)">${cnt('red')}</b>
+      <span>${t('red')}</span>
+    </button>
+    <button class="kpi-btn k-yel ${S.filter === 'yel' ? 'active' : ''}" onclick="setFilter('yel')">
+      <b style="color:var(--amber)">${cnt('yel')}</b>
+      <span>${t('yel')}</span>
+    </button>
+    <button class="kpi-btn k-grn ${S.filter === 'grn' ? 'active' : ''}" onclick="setFilter('grn')">
+      <b style="color:var(--leaf)">${cnt('grn')}</b>
+      <span>${t('allSafe')}</span>
+    </button>
+  </div>
+
+  <div class="search-wrap">
+    ${SVG.search}
+    <input type="search" value="${esc(S.q)}" placeholder="${t('searchPh')}" oninput="onSearchInput(this.value)">
+  </div>
+
+  <div id="mother-list">${renderMotherCards()}</div>`;
+}
+
+// ---------- Mother Detail & Unified Speech Visit ----------
+window.applyVisitVoice = raw => {
+  const txt = (raw ?? $('#vtxt')?.value ?? '').trim();
+  if (!txt) { fail(); return; }
+  const p = parseSpeech(txt);
+  S.v.txt = txt;
+  if (p.temp) S.v.temp = p.temp;
+  if (p.wt) S.v.wt = p.wt;
+  if (p.bp) S.v.bp = p.bp;
+  S.vs = S.vs || [];
+  p.signs.forEach(s => !S.vs.includes(s) && S.vs.push(s));
+  if (p.emerg && !S.vs.includes('bleed')) S.vs.push('bleed');
+  draw();
+};
+
+function mother() {
+  const m = S.mothers.find(x => x.id === S.cur);
+  const tri = lastTri(m);
+  const name = dispName(m);
+  const initial = (name || '?').trim().charAt(0);
+  const parsedChips = [
+    S.v.temp ? `${SVG.temp} ${esc(S.v.temp)}°F` : '',
+    S.v.wt ? `${SVG.wt} ${esc(S.v.wt)} ${t('kgUnit')}` : '',
+    S.v.bp ? `${SVG.bp} ${esc(S.v.bp)}` : '',
+    ...(S.vs || []).map(s => `${t('s_' + s)}`)
+  ].filter(Boolean);
+
+  return `<div class="patient-hero">
+    <div style="display:flex;align-items:center;gap:12px">
+      <span class="patient-avatar av-${tri}">${esc(initial)}</span>
+      <div>
+        <div class="patient-row1">
+          <b>${esc(name)}</b>
+          <span class="day-pill">${t('day')} ${m.day}</span>
+          ${m.ref ? `<span class="ref-pill">${t('refd')}</span>` : ''}
+        </div>
+        <span class="patient-sub">${m.hist.length} ${t('vis')}</span>
+      </div>
+    </div>
+    <span class="status-pill sp-${tri}">${t(tri)}</span>
+  </div>
+
+  <div class="panel">
+    <p class="hint">${t('hist')}</p>
+    ${m.hist.length ? `<div class="tl">${m.hist.slice().reverse().map(h => `<div class="tl-item">
+      <span class="tl-node ${h.tri}"></span>
+      <div class="tl-head">
+        <span>${esc(fmtDay(h.d))}</span>
+        <span class="status-pill sp-${h.tri}">${t(h.tri)}</span>
+      </div>
+      <div class="tl-body">
+        ${h.signs.map(s => t('s_' + s)).join(', ') || t('none')}
+        ${h.temp ? ` · ${esc(h.temp)}°F` : ''}${h.bp ? ` · ${esc(h.bp)}` : ''}${h.wt ? ` · ${esc(h.wt)} ${t('kgUnit')}` : ''}
+      </div>
+    </div>`).join('')}</div>` : `<p class="note">${t('noVisits')}</p>`}
+  </div>
+
+  <div class="panel">
+    <p class="hint">${t('visit')}</p>
+    <p class="note" style="margin-top:0">${t('voiceFillHint')}</p>
+    ${voiceWidget("rec(applyVisitVoice,'vtxt')", 'vtxt', t('voiceFillPh'), S.v.txt, 'voiceFillEx', "applyVisitVoice($('#vtxt').value)", t('applyText'), true)}
+    ${parsedChips.length ? `<div class="tags" style="margin-bottom:14px">${parsedChips.map(c => `<span class="tag">${c}</span>`).join('')}</div>` : ''}
+    <p class="hint" style="font-size:14.5px;margin-bottom:4px">${t('vitalsTitle')}</p>
+    <div class="vitals-grid">
+      <div class="vf"><label>${SVG.temp} ${t('temp')}</label><input id="tmp" inputmode="decimal" value="${esc(S.v.temp)}" oninput="S.v.temp=this.value" placeholder="98.6"></div>
+      <div class="vf"><label>${SVG.wt} ${t('wt')}</label><input id="wgt" inputmode="decimal" value="${esc(S.v.wt)}" oninput="S.v.wt=this.value" placeholder="52"></div>
+      <div class="vf"><label>${SVG.bp} ${t('bp')}</label><input id="bpr" value="${esc(S.v.bp)}" oninput="S.v.bp=this.value" placeholder="120/80"></div>
+    </div>
+    <p class="hint" style="font-size:14.5px;margin-bottom:8px">${t('signsTitle')}</p>
+    <div class="sign-grid" style="margin-bottom:16px">${SIGNS.map(s => signCard(s, (S.vs || []).includes(s))).join('')}</div>
+    <div class="row">
+      <button class="btn y lg" onclick="saveVisit()">${SVG.checkLg} ${t('save')}</button>
+      <button class="btn soft-r lg" onclick="refer()">${t('refer')}</button>
+    </div>
+  </div>`;
+}
+
+window.saveVisit = () => {
+  const m = S.mothers.find(x => x.id === S.cur), sg = S.vs || [];
+  m.hist.push({
+    d: t('day') + ' ' + m.day,
+    signs: [...sg],
+    tri: triage(sg),
+    txt: S.v.txt || '',
+    temp: S.v.temp || $('#tmp')?.value || '',
+    wt: S.v.wt || $('#wgt')?.value || '',
+    bp: S.v.bp || $('#bpr')?.value || ''
+  });
+  S.vs = [];
+  S.v = { temp: '', wt: '', bp: '', txt: '' };
+  save();
+  toast('✔ ' + t('save'));
+  go('asha');
+};
+
+window.refer = () => {
+  S.mothers.find(x => x.id === S.cur).ref = true;
+  save();
+  toast('✔ ' + t('refd'));
+  go('asha');
+};
+
+// ---------- Monthly Report ----------
+function rows() {
+  return S.mothers.map(m => ({
+    n: dispName(m),
+    d: m.day,
+    v: m.hist.length,
+    s: [...new Set(m.hist.flatMap(h => h.signs))].map(x => t('s_' + x)).join(', ') || t('none'),
+    tri: lastTri(m),
+    st: t(lastTri(m)) + (m.ref ? ' (' + t('refd') + ')' : '')
+  }));
+}
+
+function report() {
+  const r = rows(), mo = new Date().toLocaleDateString(getLocale(), { month: 'long', year: 'numeric' });
+  return `<div class="panel">
+    <div class="panel-head">
+      <div class="report-brand">
+        <span class="report-logo"><img src="/assets/logo.png" alt="${t('appName')}"></span>
+        <div>
+          <h2 style="margin:0 0 4px;font-size:21px">${t('rtitle')}</h2>
+          <p class="note" style="margin:0">${mo} · ${t('ashaId')} · ${r.length} ${t('name')}</p>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>${t('name')}</th><th>${t('day')}</th><th>${t('vis')}</th><th>${t('signs')}</th><th>${t('stat')}</th></tr></thead>
+        <tbody>${r.map(x => `<tr>
+          <td><b>${esc(x.n)}</b></td>
+          <td>${x.d}</td>
+          <td>${x.v}</td>
+          <td>${esc(x.s)}</td>
+          <td><span class="status-pill sp-${x.tri}">${esc(x.st)}</span></td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>
+    <div class="row noprint" style="margin-top:16px">
+      <button class="btn" onclick="print()">${SVG.print} ${t('print')}</button>
+      <button class="btn y" onclick="csv()">${SVG.dl} ${t('csv')}</button>
+    </div>
+  </div>
+  <div class="disclaimer-box">${SVG.info}<span>${t('note')}</span></div>`;
+}
+
+window.csv = () => {
+  const h = [t('name'), t('day'), t('vis'), t('signs'), t('stat')], q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const txt = '\ufeff' + [h, ...rows().map(x => [x.n, x.d, x.v, x.s, x.st])].map(r => r.map(q).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+  a.download = `asha-report-${S.lang}.csv`;
+  a.click();
+};
+
+fetch('/api/health').then(r => r.json()).then(j => { S.hasServerStt = !!j.stt; draw(); }).catch(() => { S.hasServerStt = false; });
+draw();

@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - SARVAM_MODEL=${SARVAM_MODEL:-saaras:v4}
+      - SARVAM_MODE=${SARVAM_MODE:-transcribe}
+      - SARVAM_LANGUAGE=${SARVAM_LANGUAGE:-kn-IN}
