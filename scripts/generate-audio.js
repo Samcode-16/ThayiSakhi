@@ -15,10 +15,10 @@ try { // tiny .env loader (same as server.js)
 } catch {}
 
 const { synthesize } = require('../lib/sarvam-tts');
-const code = fs.readFileSync(path.join(root, 'i18n.js'), 'utf8') + '\n;module.exports={STRINGS,SIGNS};';
+const code = fs.readFileSync(path.join(root, 'i18n.js'), 'utf8') + '\n;module.exports={STRINGS};';
 const mod = { exports: {} };
 new Function('module', 'exports', code)(mod, mod.exports);
-const { STRINGS, SIGNS } = mod.exports;
+const { STRINGS } = mod.exports;
 
 const args = process.argv.slice(2);
 const force = args.includes('--force');
@@ -29,9 +29,13 @@ const langs = langArg === 'both' ? ['kn', 'en'] : [langArg];
 // Exactly the strings app.js passes to speak()
 function phrases(lang) {
   const S = STRINGS[lang];
-  const list = [S.hello, S.ok, S.redM, S.yelM, S.grnM];
-  for (const s of SIGNS) list.push(S['q_' + s]);
-  return [...new Set(list)];
+  return [...new Set([
+    S.whoNeedsHelp,
+    S.symptomsTitle + ' ' + S.symptomsHint,
+    S.facilityTitle + ' ' + S.facilityHint,
+    S.requestReceivedBody + ' ' + S.followUpBody,
+    S.complaintTitle + ' ' + S.complaintPrompt
+  ])];
 }
 
 (async () => {

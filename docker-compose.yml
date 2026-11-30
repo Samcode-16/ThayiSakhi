@@ -13,9 +13,12 @@ services:
       - SARVAM_LANGUAGE=${SARVAM_LANGUAGE:-kn-IN}
       - AWS_REGION=${AWS_REGION:-ap-south-1}
       - DYNAMODB_TABLE=${DYNAMODB_TABLE:-}
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-}
       - ASHA_BOOTSTRAP_USERNAME=${ASHA_BOOTSTRAP_USERNAME:-}
       - ASHA_BOOTSTRAP_PASSWORD=${ASHA_BOOTSTRAP_PASSWORD:-}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - TRUST_PROXY=${TRUST_PROXY:-}
       - DATA_FILE=/app/data/thayisakhi.json
     volumes:
       - thayisakhi-data:/app/data

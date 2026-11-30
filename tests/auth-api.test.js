@@ -9,6 +9,7 @@ process.env.DATA_FILE = path.join(tempDir, 'records.json');
 process.env.SUPABASE_URL = '';
 process.env.SUPABASE_SERVICE_ROLE_KEY = '';
 process.env.DYNAMODB_TABLE = '';
+process.env.SARVAM_API_KEY = '';
 process.env.COOKIE_SECURE = 'false';
 
 const { app, ready } = require('../server');
@@ -35,6 +36,28 @@ test('assigned accounts use password hashes and complaints stay stored after 24 
 
   const unauthenticated = await fetch(base + '/api/asha/mothers');
   assert.equal(unauthenticated.status, 401);
+
+  const homeResponse = await fetch(base + '/');
+  assert.equal(homeResponse.status, 200);
+  assert.equal(homeResponse.headers.get('x-powered-by'), null);
+  assert.equal(homeResponse.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(homeResponse.headers.get('x-frame-options'), 'DENY');
+  assert.equal(homeResponse.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(homeResponse.headers.get('content-security-policy') || '', /default-src 'self'/);
+
+  const manifestResponse = await fetch(base + '/manifest.webmanifest');
+  assert.equal(manifestResponse.status, 200);
+  const manifestJson = await manifestResponse.json();
+  assert.equal(manifestJson.short_name, 'ThayiSakhi');
+
+  const malformedJson = await fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{bad-json'
+  });
+  assert.equal(malformedJson.status, 400);
+  assert.match(malformedJson.headers.get('content-type') || '', /application\/json/);
+  assert.deepEqual(await malformedJson.json(), { error: 'Invalid JSON request body.' });
 
   const ashaLogin = await post('/api/auth/login', { role: 'asha', username: 'saroja', password: '3456' });
   assert.equal(ashaLogin.status, 200);
@@ -82,13 +105,15 @@ test('assigned accounts use password hashes and complaints stay stored after 24 
   assert.equal(pregnantMother.stage, 'pregnant');
   assert.equal(pregnantMother.pregnancyMonths, 8);
   assert.equal(pregnantMother.pregnancyDays, 3);
+  assert.notEqual(pregnantMother.id, mother.id);
 
   const generatedMotherResponse = await post('/api/asha/mothers', {
     name: 'Generated Demo',
     ashaPhone: '9999999997'
   }, ashaCookie);
   assert.equal(generatedMotherResponse.status, 201);
-  const { credentials: generatedCredentials } = await generatedMotherResponse.json();
+  const { mother: generatedMother, credentials: generatedCredentials } = await generatedMotherResponse.json();
+  assert.notEqual(generatedMother.id, pregnantMother.id);
   assert.match(generatedCredentials.username, /^mother[0-9a-f]{8}$/);
   assert.match(generatedCredentials.password, /^\d{8}$/);
   assert.ok(verifyPassword(generatedCredentials.password, await store.getUser('mother', generatedCredentials.username)));
@@ -218,4 +243,67 @@ test('assigned accounts use password hashes and complaints stay stored after 24 
   assert.equal(updatedMother.visitDraft, undefined);
   assert.ok(updatedMother.hist.at(-1).createdAt);
   assert.ok(store.data.requests.find(item => item.id === visitRequest.id).visitedAt);
+
+  // Server-side triage must elevate emergencies and severe/high BP even without symptom chips
+  const emergencyReq = await post('/api/mother/requests', {
+    target: 'mother',
+    description: 'Mother fainted and is not responding',
+    symptoms: [],
+    facility: 'facilityPhc'
+  }, motherCookie);
+  assert.equal(emergencyReq.status, 201);
+  const { request: emergPayload } = await emergencyReq.json();
+  assert.equal(emergPayload.severity, undefined);
+
+  const severeBpReq = await post('/api/mother/requests', {
+    target: 'mother',
+    description: 'BP 170/112',
+    symptoms: [],
+    facility: 'facilityPhc'
+  }, motherCookie);
+  assert.equal(severeBpReq.status, 201);
+  const { request: severeBpPayload } = await severeBpReq.json();
+
+  const highBpReq = await post('/api/mother/requests', {
+    target: 'mother',
+    description: 'BP 145/92',
+    symptoms: [],
+    facility: 'facilityPhc'
+  }, motherCookie);
+  assert.equal(highBpReq.status, 201);
+  const { request: highBpPayload } = await highBpReq.json();
+
+  const updatedRoster = await (await fetch(base + '/api/asha/mothers', {
+    headers: { Cookie: ashaCookie }
+  })).json();
+  const demoMotherRequests = updatedRoster.mothers.find(item => item.username === credentials.username).requests;
+  assert.equal(demoMotherRequests.find(item => item.id === emergPayload.id).severity, 'red');
+  assert.equal(demoMotherRequests.find(item => item.id === severeBpPayload.id).severity, 'red');
+  assert.equal(demoMotherRequests.find(item => item.id === highBpPayload.id).severity, 'yel');
+
+  // Voice endpoints require authentication, validate non-empty input, and enforce rate limits
+  assert.equal((await fetch(base + '/api/stt', { method: 'POST', body: Buffer.from('abc') })).status, 401);
+  assert.equal((await post('/api/tts', { text: 'hello' })).status, 401);
+
+  const prevSarvamKey = process.env.SARVAM_API_KEY;
+  try {
+    process.env.SARVAM_API_KEY = 'test-key';
+    const emptyAudio = await fetch(base + '/api/stt', {
+      method: 'POST',
+      headers: { Cookie: motherCookie, 'Content-Type': 'audio/wav' },
+      body: Buffer.alloc(0)
+    });
+    assert.equal(emptyAudio.status, 400);
+    const emptyText = await post('/api/tts', { text: '   ' }, motherCookie);
+    assert.equal(emptyText.status, 400);
+  } finally {
+    process.env.SARVAM_API_KEY = prevSarvamKey;
+  }
+
+  for (let i = 0; i < 28; i++) {
+    const r = await post('/api/tts', { text: 'hello' }, motherCookie);
+    assert.equal(r.status, 501);
+  }
+  const throttled = await post('/api/tts', { text: 'hello' }, motherCookie);
+  assert.equal(throttled.status, 429);
 });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { SupabaseRecordStore, createRecordStore } = require('../lib/record-store');
+const { SupabaseRecordStore, DynamoRecordStore, createRecordStore } = require('../lib/record-store');
 
 function createFakeSupabaseClient() {
   const tables = {
@@ -230,4 +230,90 @@ test('createRecordStore validates partial Supabase configuration', () => {
     process.env.SUPABASE_URL = prevUrl;
     process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
   }
+});
+
+test('SupabaseRecordStore uses atomic RPCs when available and falls back cleanly on PGRST202', async () => {
+  const rpcCalls = [];
+  const baseClient = createFakeSupabaseClient();
+  const rpcClient = {
+    from: table => baseClient.from(table),
+    async rpc(fn, args) {
+      rpcCalls.push({ fn, args });
+      if (fn === 'ts_create_complaint') {
+        return {
+          data: {
+            id: args.p_id,
+            request_id: args.p_request_id,
+            username: args.p_username,
+            note: args.p_note,
+            created_at: args.p_created_at,
+            sent_to_panchayat: args.p_sent_to_panchayat
+          },
+          error: null
+        };
+      }
+      if (fn === 'ts_add_visit') {
+        return {
+          data: {
+            user_id: '1',
+            role: 'mother',
+            username: args.p_username,
+            name: 'Lakshmi',
+            login_enabled: true,
+            ref: false,
+            hist: [args.p_visit],
+            mother_condition: args.p_visit.motherCondition,
+            current_condition_updated_at: args.p_visit.createdAt
+          },
+          error: null
+        };
+      }
+      return { data: null, error: { code: 'PGRST202', message: 'not found' } };
+    }
+  };
+  const rpcStore = new SupabaseRecordStore('https://example.supabase.co', 'service-key', rpcClient);
+  const comp = await rpcStore.createComplaint({
+    id: 'c-rpc',
+    requestId: 'r-rpc',
+    username: 'lakshmi',
+    note: 'Via RPC',
+    createdAt: '2026-11-30T10:00:00.000Z',
+    sentToPanchayat: false
+  });
+  assert.equal(comp.id, 'c-rpc');
+  const visitUser = await rpcStore.addVisit('lakshmi', {
+    createdAt: '2026-11-30T11:00:00.000Z',
+    requestId: 'r-rpc',
+    tri: 'grn',
+    motherCondition: 'Stable'
+  });
+  assert.equal(visitUser.hist.length, 1);
+  assert.deepEqual(rpcCalls.map(c => c.fn), ['ts_create_complaint', 'ts_add_visit']);
+});
+
+test('DynamoRecordStore.markReferred aliases reserved keyword ref and checks existence', async () => {
+  const commands = [];
+  const store = new DynamoRecordStore('test-table', 'ap-south-1');
+  store.client = {
+    async send(cmd) {
+      commands.push(cmd);
+      if (cmd.constructor.name === 'GetCommand') {
+        return { Item: { role: 'mother', username: 'lakshmi', ref: true } };
+      }
+      return {};
+    }
+  };
+  const referred = await store.markReferred('lakshmi');
+  assert.equal(referred.ref, true);
+  const updateInput = commands[0].input;
+  assert.equal(updateInput.UpdateExpression, 'SET #ref = :ref');
+  assert.deepEqual(updateInput.ExpressionAttributeNames, { '#ref': 'ref' });
+  assert.equal(updateInput.ConditionExpression, 'attribute_exists(PK)');
+
+  store.client = {
+    async send() {
+      throw Object.assign(new Error('missing'), { name: 'ConditionalCheckFailedException' });
+    }
+  };
+  await assert.rejects(() => store.markReferred('missing'), { code: 'NOT_FOUND' });
 });

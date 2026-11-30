@@ -18,7 +18,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 const { synthesize } = require('./lib/sarvam-tts');
-const { router: apiRouter, ready } = require('./lib/api');
+const { router: apiRouter, ready, requireAuth } = require('./lib/api');
 const SARVAM_ENDPOINT = (process.env.SARVAM_BASE_URL || 'https://api.sarvam.ai') + '/speech-to-text';
 const KANNADA_KEYTERMS = [
   'ತಾಯಿಸಖಿ', 'ಆಶಾ', 'ರಕ್ತಸ್ರಾವ', 'ಜ್ವರ', 'ತಲೆನೋವು', 'ಕಣ್ಣು ಮಂಜು',
@@ -27,10 +27,24 @@ const KANNADA_KEYTERMS = [
 ];
 
 app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) {
+  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+}
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+  );
+  next();
+});
 app.use(express.json({ limit: '32kb' }));
 
 // Serve only safe frontend assets (never expose .env or server.js)
-for (const file of ['index.html', 'app.js', 'i18n.js', 'style.css']) {
+for (const file of ['index.html', 'app.js', 'i18n.js', 'style.css', 'manifest.webmanifest']) {
   app.get('/' + file, (_req, res) => res.sendFile(path.join(__dirname, file)));
 }
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
@@ -69,9 +83,33 @@ app.get('/api/health', (_req, res) =>
   })
 );
 
+function createVoiceRateLimiter({ windowMs = 60_000, max = 30 } = {}) {
+  const buckets = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.auth ? `${req.auth.role}:${req.auth.username}` : (req.ip || 'local');
+    if (buckets.size > 500) {
+      for (const [k, b] of buckets) if (b.resetAt <= now) buckets.delete(k);
+    }
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).json({ error: 'Too many voice requests. Please wait a moment and try again.' });
+    }
+    next();
+  };
+}
+
+const voiceRateLimit = createVoiceRateLimiter();
+
 // Bilingual STT via Sarvam AI (falls back to browser Web Speech when key unset or on error)
-app.post('/api/stt', express.raw({ type: () => true, limit: '15mb' }), async (req, res) => {
+app.post('/api/stt', requireAuth, voiceRateLimit, express.raw({ type: () => true, limit: '15mb' }), async (req, res) => {
   if (!process.env.SARVAM_API_KEY) return res.status(501).json({ error: 'SARVAM_API_KEY not set' });
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'audio required' });
   try {
     const lang = req.query.lang === 'en' ? 'en' : 'kn';
     const out = await transcribeSarvam(req.body, req.headers['content-type'] || 'audio/wav', lang);
@@ -82,7 +120,7 @@ app.post('/api/stt', express.raw({ type: () => true, limit: '15mb' }), async (re
 });
 
 // Natural Kannada/English speech via Sarvam Bulbul (client falls back to pre-recorded clips / browser voice)
-app.post('/api/tts', async (req, res) => {
+app.post('/api/tts', requireAuth, voiceRateLimit, async (req, res) => {
   if (!process.env.SARVAM_API_KEY) return res.status(501).json({ error: 'SARVAM_API_KEY not set' });
   const text = String((req.body && req.body.text) || '').trim().slice(0, 500);
   if (!text) return res.status(400).json({ error: 'text required' });
@@ -93,6 +131,17 @@ app.post('/api/tts', async (req, res) => {
     console.error('[tts] Sarvam text-to-speech failed:', e.message || e);
     res.status(502).json({ error: String(e.message || e) });
   }
+});
+
+app.use((err, _req, res, _next) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Invalid JSON request body.' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload is too large.' });
+  }
+  console.error('[server] Unhandled error:', err && err.message ? err.message : err);
+  res.status(500).json({ error: 'Internal server error.' });
 });
 
 if (require.main === module) {

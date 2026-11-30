@@ -38,13 +38,18 @@ function triage(signs, bp) {
 }
 
 const KW = {
-  bleed: /ರಕ್ತಸ್ರಾವ|ರಕ್ತ\s*(?:ಹೋಗ|ಬರ್|ಬೀಳ|ಸುರಿ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು)|ರಕ್ತ(?!ದೊತ್ತಡ)|ಬ್ಲೀಡಿಂಗ್|ಬ್ಲೀಡ್|ಮೈಲಿಗೆ|bleed(?:ing)?|blood(?!\s*pressure)|hemorrhage|rakta(?:srava)?/i,
+  bleed: /ರಕ್ತಸ್ರಾವ|ರಕ್ತ\s*(?:ಹೋಗ|ಬರ್|ಬೀಳ|ಸುರಿ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು)|ಬ್ಲೀಡಿಂಗ್|ಬ್ಲೀಡ್|ಮೈಲಿಗೆ|bleed(?:ing)?|(?:heavy|excessive|vaginal|postpartum|passing|lot\s+of)\s+blood|blood\s+(?:loss|clots?|flow|coming|discharge)|hemorrhage|rakta(?:srava)?/i,
   fever: /ಜ್ವರ|ಫೀವರ್|ಮೈ\s*(ಕಾಯ|ಬಿಸಿ)|ಬಿಸಿ\s*ಇದೆ|ತಾಪ|ಚಳಿ\s*ಜ್ವರ|fever|high\s*temp|chills|jwara|jvara|bisiyagide/i,
   head: /ತಲೆ\s*(ನೋವು|ಸಿಡಿತ|ಸುತ್ತು|ತಿರುಗ)|ಕಣ್ಣು\s*(ಮಂಜು|ಕತ್ತಲೆ|ತಿರುಗ)|ಮಂಜಾಗ|ತಲೆನೋವು|head\s*ache|headache|blur(?:red)?\s*(?:vision)?|dizz(?:y|iness)|tale\s*novu|tale\s*suttu|kannu\s*manju/i,
   feed: /(?:ಎದೆ\s*|ಮೊಲೆ\s*)?ಹಾಲು\s*(?:ಕುಡಿತಿಲ್ಲ|ಕುಡಿಯುತ್ತಿಲ್ಲ|ಕುಡಿಯಲ್ಲ|ಕುಡೀತಿಲ್ಲ|ಕುಡಿತಾ\s*ಇಲ್ಲ|ಕುಡಿಯೋದಿಲ್ಲ|ಕುಡಿಯುವುದಿಲ್ಲ|ಕುಡಿಲಿಲ್ಲ|ಕುಡೀಲಿಲ್ಲ|ಸೇರುತ್ತಿಲ್ಲ|ಸೇರ್ತಿಲ್ಲ|ಬಿಟ್ಟಿದೆ|ಬಿಟ್ಟಿದ್ದಾಳೆ|ಬಿಟ್ಟಿದ್ದಾನೆ|ಬರುತ್ತಿಲ್ಲ|ಬರ್ತಿಲ್ಲ)|ಮಗು\s*(?:ಹಾಲು\s*)?ಕುಡಿ(?:ತಿಲ್ಲ|ಯುತ್ತಿಲ್ಲ|ಯಲ್ಲ|ತಾ\s*ಇಲ್ಲ)|ಹಾಲು\s*ಕುಡಿಯದೇ|(?:baby\s*(?:is\s*)?)?(?:not|no|refus(?:ing|es)?|stop(?:ped)?)\s*(?:feeding|breastfeeding|drinking|milk)|haalu\s*kudi(?:tilla|yuttilla|yalla)/i,
-  breath: /ಉಸಿರಾಟ|ಉಸಿರು\s*(?:ಕಟ್ಟ|ತೊಂದರೆ|ಕಷ್ಟ|ವೇಗ|ಜೋರು|ನಿಂತ)|ಉಸಿರು|ದಮ್ಮು|ಉಬ್ಬಸ|ಆಯಾಸ|breath(?:ing|less)?|fast\s*breath|shortness\s*of\s*breath|usiraata|usirata|usiru|dammu/i,
+  breath: /ಉಸಿರಾಟ(?:ದ)?\s*(?:ತೊಂದರೆ|ಕಷ್ಟ|ವೇಗ|ಜೋರು|ನಿಂತ)|ಉಸಿರು\s*(?:ಕಟ್ಟ|ತೊಂದರೆ|ಕಷ್ಟ|ವೇಗ|ಜೋರು|ನಿಂತ|ಬರುತ್ತಿಲ್ಲ|ಆಗುತ್ತಿಲ್ಲ)|ದಮ್ಮು|ಉಬ್ಬಸ|breathless(?:ness)?|(?:fast|rapid|heavy|hard|labou?red|struggling|trouble|difficulty|problem|short(?:ness)?\s+of)\s+breath(?:ing)?|breath(?:ing)?\s+(?:fast|rapidly|hard|heavy|difficulty|problem|trouble|stopped)|can'?t\s+breathe|cannot\s+breathe|unable\s+to\s+breathe|struggling\s+to\s+breathe|usiraata\s*(?:tondare|kashta|vega)|usiru\s*(?:kattu|kashta|tondare)|dammu/i,
   fits: /ಸೆಳೆತ|ಮೂರ್ಛೆ|ಕಂಪನ|ನಡುಕ|ಬಿದ್ದು\s*ಹೋಗ|ಜೋಳ|fits|seizure|convuls(?:ion)?|seleta|moorche/i,
   jaun: /ಹಳದಿ|ಕಾಮಾಲೆ|ಕಾಮಲೆ|ಮೈ\s*ಹಳದಿ|ಕಣ್ಣು\s*ಹಳದಿ|ಚರ್ಮ\s*ಹಳದಿ|yellow(?:ish)?|jaundice|haladi|kamale/i
+};
+
+const NEGATED_SIGN = {
+  bleed: /\b(?:no|not|without|never)\s+(?:any\s+)?(?:bleed(?:ing)?|blood(?:\s*loss)?)\b|ರಕ್ತಸ್ರಾವ\s*(?:ಇಲ್ಲ|ಆಗುತ್ತಿಲ್ಲ|ಆಗ್ತಿಲ್ಲ)/gi,
+  breath: /\b(?:no|not|without)\s+(?:any\s+)?(?:trouble|difficulty|problem|shortness\s+of)\s+breath(?:ing)?\b|\bbreath(?:ing)?\s+(?:is\s+)?(?:fine|ok|okay|normal(?:ly)?)\b|\bnormal\s+breath(?:ing)?\b|ಉಸಿರಾಟ\s*(?:ಸರಿಯಾಗಿದೆ|ನಾರ್ಮಲ್|ತೊಂದರೆ\s*ಇಲ್ಲ)|ಉಸಿರು\s*(?:ಸರಿಯಾಗಿದೆ|ತೊಂದರೆ\s*ಇಲ್ಲ)/gi
 };
 
 const EMERG = /ಪ್ರಜ್ಞೆ\s*(?:ಇಲ್ಲ|ತಪ್ಪಿ|ಹೋಯ್ತು|ಹೋಗಿದೆ)|ಎಚ್ಚರ\s*(?:ಇಲ್ಲ|ತಪ್ಪಿ)|ಮಾತಾಡ್ತಿಲ್ಲ|ಮಾತನಾಡುತ್ತಿಲ್ಲ|ಅಲುಗಾಡ್ತಿಲ್ಲ|ಸಾಯುತ್ತಿ|unconscious|faint(?:ed|ing)?|not\s*responding|pragne\s*illa/i;
@@ -61,6 +66,7 @@ function normNumbers(text) {
     .replace(/(?:^|\s)(ಸೊನ್ನೆ|ಒಂದು|ಎರಡು|ಮೂರು|ನಾಲ್ಕು|ಐದು|ಆರು|ಏಳು|ಎಂಟು|ಒಂಬತ್ತು)(?=\s|$|[.,/])/g, (_, w) => ' ' + KN_DIG[w])
     .replace(/\s*(?:ಪಾಯಿಂಟ್|ಬಿಂದು|ದಶಮಾಂಶ|point)\s*/gi, '.')
     .replace(/\s*(?:ಬೈ|by|over)\s*/gi, '/')
+    .replace(/(?<=\b\d)\s+(?=\d\b)/g, '')
     .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2')
     .replace(/(\d)\s*\/\s*(\d)/g, '$1/$2');
 }
@@ -69,7 +75,10 @@ function normNumbers(text) {
 function parseSpeech(raw) {
   const text = (raw || '').trim();
   const n = normNumbers(text);
-  const signs = SIGNS.filter(s => KW[s].test(text));
+  const signs = SIGNS.filter(s => {
+    const cleaned = NEGATED_SIGN[s] ? text.replace(NEGATED_SIGN[s], ' ') : text;
+    return KW[s].test(cleaned);
+  });
   const emerg = EMERG.test(text);
 
   // Blood pressure: e.g. "ಬಿಪಿ 120/80", "bp 130/80", "120/80"
@@ -585,3 +594,7 @@ const STRINGS = {
 };
 
 let L = STRINGS.kn;
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { LOCALES, SIGNS, ICON, RED, STRINGS, bpLevel, pickQuestions, triage, normNumbers, parseSpeech };
+}

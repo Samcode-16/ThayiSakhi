@@ -1,0 +1,16 @@
+{
+  "name": "ThayiSakhi (ತಾಯಿಸಖಿ)",
+  "short_name": "ThayiSakhi",
+  "description": "Kannada and English maternal and newborn care assistant for ASHA workers and mothers",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#EDF9F6",
+  "theme_color": "#0F5C5E",
+  "icons": [
+    {
+      "src": "/assets/logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

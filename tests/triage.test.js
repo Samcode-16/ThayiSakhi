@@ -52,3 +52,26 @@ test('No questions once a red flag is already known', () => {
   const txt = 'baby is not feeding';
   assert.deepStrictEqual(pickQuestions(txt, parseSpeech(txt).signs), []);
 });
+test('Normal blood/breathing mentions do not trigger false red alerts', () => {
+  const noBleed = run('no bleeding, blood test normal');
+  assert.deepStrictEqual(noBleed.p.signs, []);
+  assert.strictEqual(noBleed.tri, 'grn');
+
+  const fineBreath = run('baby is breathing fine');
+  assert.deepStrictEqual(fineBreath.p.signs, []);
+  assert.strictEqual(fineBreath.tri, 'grn');
+
+  const mixed = run('no bleeding, severe headache');
+  assert.deepStrictEqual(mixed.p.signs, ['head']);
+  assert.strictEqual(mixed.tri, 'red');
+});
+test('Kannada spoken single-digit temperature and BP are joined and parsed', () => {
+  const tempRes = run('ಜ್ವರ ಒಂದು ಸೊನ್ನೆ ಎರಡು ಪಾಯಿಂಟ್ ಐದು');
+  assert.strictEqual(tempRes.p.temp, '102.5');
+  assert.deepStrictEqual(tempRes.p.signs, ['fever']);
+  assert.strictEqual(tempRes.tri, 'yel');
+
+  const bpRes = run('ಬಿಪಿ ಒಂದು ಎರಡು ಸೊನ್ನೆ ಬೈ ಎಂಟು ಸೊನ್ನೆ');
+  assert.strictEqual(bpRes.p.bp, '120/80');
+  assert.strictEqual(bpRes.tri, 'grn');
+});

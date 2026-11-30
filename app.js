@@ -19,10 +19,10 @@ const S = {
   fails: 0,
   hasServerStt: null,
   hasServerTts: false,
-  d: null,
   cur: null,
   vs: [],
   v: { temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '' },
+  addForm: null,
   filter: 'all',
   q: '',
   showAdd: false,
@@ -117,7 +117,7 @@ const speak = async x => {
   if (file) return playUrl('/assets/audio/' + file);
   if (S.hasServerTts) {
     try {
-      const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: x, lang: S.lang }) });
+      const r = await fetch('/api/tts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: x, lang: S.lang }) });
       if (r.ok) { const j = await r.json(); if (mine === ttsToken && j.audio) return playUrl('data:' + (j.mime || 'audio/mpeg') + ';base64,' + j.audio); }
     } catch (e) {}
   }
@@ -149,10 +149,7 @@ const SVG = {
   info: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>`,
   temp: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.1" stroke-linecap="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>`,
   wt: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F5C5E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M8 9a4 4 0 0 1 8 0"/><path d="M12 10l2-2"/></svg>`,
-  bp: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D92D20" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 7-4-14-3 7H2"/></svg>`,
-  alert: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>`,
-  visitIcon: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></svg>`,
-  safeIcon: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>`
+  bp: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D92D20" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 7-4-14-3 7H2"/></svg>`
 };
 
 // Custom duotone medical icons for each of the 7 danger signs
@@ -274,7 +271,6 @@ function fail() {
   S.busy = false;
   S.fails++;
   toast(t('noasr'));
-  if (S.fails >= 2 && S.d) S.d.icons = true;
   draw();
 }
 
@@ -345,7 +341,7 @@ async function rec(cb, draftTargetId = 'tx') {
       const enc = await toWav16k(raw);
       if (!enc) { fail(); return; }
       try {
-        const r = await fetch('/api/stt?lang=' + S.lang, { method: 'POST', headers: { 'Content-Type': enc.type }, body: enc.blob });
+        const r = await fetch('/api/stt?lang=' + S.lang, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': enc.type }, body: enc.blob });
         const j = await r.json();
         S.busy = false;
         if (r.status === 501) {
@@ -372,14 +368,13 @@ async function rec(cb, draftTargetId = 'tx') {
   } catch (e) {
     toast(t('micBlocked'));
     S.fails = 2;
-    if (S.d) S.d.icons = true;
     draw();
   }
 }
 
 const isLive = () => !!(S.mr || S.sr);
 
-function voiceWidget(onMicFn, draftId, placeholder, value, demoKey, onApplyFn, applyLabel, autoDemo = false) {
+function voiceWidget(onMicFn, draftId, placeholder, value, demoKey, onApplyFn, applyLabel, autoDemo = false, onInputExpr = '') {
   const live = isLive(), busy = S.busy;
   return `<div class="voice-studio">
     <div class="mic-stage ${live ? 'is-live' : ''}">
@@ -391,9 +386,9 @@ function voiceWidget(onMicFn, draftId, placeholder, value, demoKey, onApplyFn, a
     <p class="vstatus">${busy ? t('busy') : (live ? t('rec') : t('speak'))}</p>
     <p class="vsub">${live ? t('stopRec') : t('voiceTip')}</p>
     ${live ? `<div class="vmeter-wrap"><div class="vmeter"><i id="vbar"></i></div><span id="vtimer" class="vtimer">0:${String(S.sec).padStart(2, '0')}</span></div>` : ''}
-    <textarea id="${draftId}" lang="${S.lang}" rows="2" placeholder="${placeholder}" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();${onApplyFn}}">${esc(value || '')}</textarea>
+    <textarea id="${draftId}" lang="${S.lang}" rows="2" placeholder="${placeholder}" ${onInputExpr ? `oninput="${onInputExpr}"` : ''} onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();${onApplyFn}}">${esc(value || '')}</textarea>
     <div class="row" style="margin-top:10px">
-      <button class="btn n sm" onclick="$('#${draftId}').value=L['${demoKey}']${autoDemo ? ';' + onApplyFn : ''}">${t('demo')}</button>
+      <button class="btn n sm" onclick="$('#${draftId}').value=L['${demoKey}'];$('#${draftId}').dispatchEvent(new Event('input'))${autoDemo ? ';' + onApplyFn : ''}">${t('demo')}</button>
       <button class="btn sm" onclick="${onApplyFn}">${applyLabel} ${SVG.chev}</button>
     </div>
   </div>`;
@@ -633,7 +628,16 @@ window.logout = async () => {
   S.user = null;
   S.mothers = [];
   S.requestDraft = null;
+  S.complaintDraft = null;
   S.lastRequestId = null;
+  S.createdCredentials = null;
+  S.cur = null;
+  S.vs = [];
+  S.v = { temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '' };
+  S.addForm = null;
+  S.filter = 'all';
+  S.q = '';
+  S.showAdd = false;
   go('home');
 };
 
@@ -696,7 +700,7 @@ function request() {
       ${['mother', 'child', 'both'].map(target => `<button class="choice-card ${d.target === target ? 'selected' : ''}" onclick="setRequestTarget('${target}')">${t('target_' + target)}</button>`).join('')}
     </div>
     <label class="field-label" for="request-description">${t('describeProblem')}</label>
-    ${voiceWidget("rec(applyMotherProblem,'request-description')", 'request-description', t('problemPlaceholder'), d.description, 'motherProblemExample', "applyMotherProblem($('#request-description').value)", t('applyText'))}
+    ${voiceWidget("rec(applyMotherProblem,'request-description')", 'request-description', t('problemPlaceholder'), d.description, 'motherProblemExample', "applyMotherProblem($('#request-description').value)", t('applyText'), false, 'S.requestDraft.description=this.value')}
     <button class="btn lg" style="width:100%;margin-top:14px" onclick="requestNext(2)">${t('next')} ${SVG.chev}</button>
   </div>`;
   if (d.step === 2) return `<div class="panel">
@@ -721,7 +725,8 @@ function request() {
 
 window.applyMotherProblem = raw => {
   const text = String(raw ?? $('#request-description')?.value ?? '').trim();
-  if (!text || !S.requestDraft) { fail(); return; }
+  if (!S.requestDraft) return;
+  if (!text) { toast(t('problemRequired')); return; }
   S.requestDraft.description = text;
   draw();
 };
@@ -820,14 +825,15 @@ function complaint() {
   return `<div class="panel">
     <div class="prompt-row"><h2>${t('complaintTitle')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('complaintTitle')+' '+t('complaintPrompt'))">${SVG.speaker}</button></div>
     <p class="note">${t('complaintPrompt')}</p>
-    ${voiceWidget("rec(applyComplaintNote,'complaint-note')", 'complaint-note', t('complaintPlaceholder'), draft.note, 'complaintExample', "applyComplaintNote($('#complaint-note').value)", t('applyText'))}
+    ${voiceWidget("rec(applyComplaintNote,'complaint-note')", 'complaint-note', t('complaintPlaceholder'), draft.note, 'complaintExample', "applyComplaintNote($('#complaint-note').value)", t('applyText'), false, 'S.complaintDraft.note=this.value')}
     <button class="btn lg" style="width:100%;margin-top:14px" onclick="submitComplaint()">${t('submitComplaint')}</button>
   </div>`;
 }
 
 window.applyComplaintNote = raw => {
   const text = String(raw ?? $('#complaint-note')?.value ?? '').trim();
-  if (!text || !S.complaintDraft) { fail(); return; }
+  if (!S.complaintDraft) return;
+  if (!text) { toast(t('complaintRequired')); return; }
   S.complaintDraft.note = text;
   draw();
 };
@@ -865,17 +871,34 @@ window.tog = s => {
     const i = S.vs.indexOf(s);
     i < 0 ? S.vs.push(s) : S.vs.splice(i, 1);
     draw();
-    return;
   }
-  const a = S.d.signs, i = a.indexOf(s);
-  i < 0 ? a.push(s) : a.splice(i, 1);
-  draw();
 };
 
 // ---------- ASHA Dashboard ----------
+function defaultAddForm() {
+  return {
+    name: '',
+    ashaPhone: '',
+    username: '',
+    password: '',
+    stage: 'postpartum',
+    pregnancyMonths: '7',
+    pregnancyDays: '0',
+    deliveryDays: '1',
+    babyMonths: '0',
+    babyDays: '1',
+    motherCondition: '',
+    babyCondition: ''
+  };
+}
+
+function findMotherById(id) {
+  return S.mothers.find(item => String(item.id) === String(id));
+}
+
 function openMother(id) {
-  const mother = S.mothers.find(item => item.id === id);
-  S.cur = id;
+  const mother = findMotherById(id);
+  S.cur = mother ? mother.id : id;
   S.vs = mother && mother.visitDraft && Array.isArray(mother.visitDraft.signs) ? [...mother.visitDraft.signs] : [];
   const pendingRequestId = mother && mother.visitDraft && (mother.requests || []).some(request =>
     request.id === mother.visitDraft.requestId && !request.visitedAt
@@ -889,6 +912,7 @@ function openMother(id) {
 }
 
 window.updateMotherStage = stage => {
+  if (S.addForm) S.addForm.stage = stage;
   const pregnant = stage === 'pregnant';
   const pregnancy = $('#pregnancy-fields');
   const postpartum = $('#postpartum-fields');
@@ -903,6 +927,7 @@ window.setFilter = f => {
 
 window.toggleAddForm = () => {
   S.showAdd = !S.showAdd;
+  S.addForm = S.showAdd ? (S.addForm || defaultAddForm()) : null;
   draw();
 };
 
@@ -936,6 +961,7 @@ window.addMotherRecord = async () => {
     S.createdCredentials = { name, ...result.credentials };
     await loadAshaData();
     S.showAdd = false;
+    S.addForm = null;
     draw();
   } catch (error) {
     toast(error.message || t('credentialError'));
@@ -960,7 +986,7 @@ function renderMotherCards() {
     const extra = [stageSummary(m), m.motherCondition || m.babyCondition || '', last?.temp ? last.temp + '°F' : '', last?.bp || '', signsTxt].filter(Boolean).join(' · ');
     const name = dispName(m);
     const initial = (name || '?').trim().charAt(0);
-    return `<div class="patient-card" onclick="openMother(${m.id})">
+    return `<div class="patient-card" onclick="openMother('${esc(String(m.id))}')">
       <span class="patient-avatar av-${tri}">${esc(initial)}</span>
       <div class="patient-main">
         <div class="patient-row1">
@@ -1010,39 +1036,43 @@ function asha() {
     <article class="metric-card"><b>${requests.length}</b><span>${t('problemsReceived')}</span></article>
   </section>
 
-  ${S.showAdd ? `<div class="panel" style="border-color:var(--teal-border)">
+  ${S.showAdd ? (() => {
+    const f = S.addForm || (S.addForm = defaultAddForm());
+    const pregnant = f.stage === 'pregnant';
+    return `<div class="panel" style="border-color:var(--teal-border)">
     <p class="hint">${t('addMother')}</p>
     <div class="profile-form-grid">
-      <label class="profile-field"><span>${t('motherName')}</span><input id="new-name" placeholder="${t('motherNamePh')}" required></label>
-      <label class="profile-field"><span>${t('ashaPhone')}</span><input id="new-asha-phone" type="tel" inputmode="tel" placeholder="${t('ashaPhonePlaceholder')}" required></label>
-      <label class="profile-field"><span>${t('username')}</span><input id="new-username" autocomplete="off" minlength="3" maxlength="48" pattern="[a-zA-Z0-9_-]+" placeholder="${t('autoGenerateHint')}"></label>
-      <label class="profile-field"><span>${t('password')}</span><input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="${t('autoGenerateHint')}"></label>
+      <label class="profile-field"><span>${t('motherName')}</span><input id="new-name" value="${esc(f.name)}" oninput="S.addForm.name=this.value" placeholder="${t('motherNamePh')}" required></label>
+      <label class="profile-field"><span>${t('ashaPhone')}</span><input id="new-asha-phone" type="tel" inputmode="tel" value="${esc(f.ashaPhone)}" oninput="S.addForm.ashaPhone=this.value" placeholder="${t('ashaPhonePlaceholder')}" required></label>
+      <label class="profile-field"><span>${t('username')}</span><input id="new-username" autocomplete="off" minlength="3" maxlength="48" pattern="[a-zA-Z0-9_-]+" value="${esc(f.username)}" oninput="S.addForm.username=this.value" placeholder="${t('autoGenerateHint')}"></label>
+      <label class="profile-field"><span>${t('password')}</span><input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" value="${esc(f.password)}" oninput="S.addForm.password=this.value" placeholder="${t('autoGenerateHint')}"></label>
       <label class="profile-field"><span>${t('careStage')}</span>
         <select id="new-stage" onchange="updateMotherStage(this.value)">
-          <option value="postpartum">${t('postpartum')}</option>
-          <option value="pregnant">${t('pregnant')}</option>
+          <option value="postpartum" ${!pregnant ? 'selected' : ''}>${t('postpartum')}</option>
+          <option value="pregnant" ${pregnant ? 'selected' : ''}>${t('pregnant')}</option>
         </select>
       </label>
     </div>
-    <div id="pregnancy-fields" class="profile-form-grid" hidden>
-      <label class="profile-field"><span>${t('pregnancyMonths')}</span><input id="pregnancy-months" type="number" min="1" max="9" value="7"></label>
-      <label class="profile-field"><span>${t('pregnancyDays')}</span><input id="pregnancy-days" type="number" min="0" max="30" value="0"></label>
+    <div id="pregnancy-fields" class="profile-form-grid" ${pregnant ? '' : 'hidden'}>
+      <label class="profile-field"><span>${t('pregnancyMonths')}</span><input id="pregnancy-months" type="number" min="1" max="9" value="${esc(f.pregnancyMonths)}" oninput="S.addForm.pregnancyMonths=this.value"></label>
+      <label class="profile-field"><span>${t('pregnancyDays')}</span><input id="pregnancy-days" type="number" min="0" max="30" value="${esc(f.pregnancyDays)}" oninput="S.addForm.pregnancyDays=this.value"></label>
     </div>
-    <div id="postpartum-fields" class="profile-form-grid">
-      <label class="profile-field"><span>${t('deliveryDays')}</span><input id="delivery-days" type="number" min="0" max="3650" value="1"></label>
-      <label class="profile-field"><span>${t('babyMonths')}</span><input id="baby-months" type="number" min="0" max="60" value="0"></label>
-      <label class="profile-field"><span>${t('babyDays')}</span><input id="baby-days" type="number" min="0" max="30" value="1"></label>
+    <div id="postpartum-fields" class="profile-form-grid" ${pregnant ? 'hidden' : ''}>
+      <label class="profile-field"><span>${t('deliveryDays')}</span><input id="delivery-days" type="number" min="0" max="3650" value="${esc(f.deliveryDays)}" oninput="S.addForm.deliveryDays=this.value"></label>
+      <label class="profile-field"><span>${t('babyMonths')}</span><input id="baby-months" type="number" min="0" max="60" value="${esc(f.babyMonths)}" oninput="S.addForm.babyMonths=this.value"></label>
+      <label class="profile-field"><span>${t('babyDays')}</span><input id="baby-days" type="number" min="0" max="30" value="${esc(f.babyDays)}" oninput="S.addForm.babyDays=this.value"></label>
     </div>
     <div class="profile-form-grid">
-      <label class="profile-field"><span>${t('motherCondition')}</span><textarea id="new-mother-condition" rows="2"></textarea></label>
-      <label class="profile-field"><span>${t('babyCondition')}</span><textarea id="new-baby-condition" rows="2"></textarea></label>
+      <label class="profile-field"><span>${t('motherCondition')}</span><textarea id="new-mother-condition" rows="2" oninput="S.addForm.motherCondition=this.value">${esc(f.motherCondition)}</textarea></label>
+      <label class="profile-field"><span>${t('babyCondition')}</span><textarea id="new-baby-condition" rows="2" oninput="S.addForm.babyCondition=this.value">${esc(f.babyCondition)}</textarea></label>
     </div>
     <p class="note">${t('credentialSetupHint')}</p>
     <div class="row">
       <button class="btn sm y" onclick="addMotherRecord()">${t('addSave')}</button>
       <button class="btn sm n" onclick="toggleAddForm()">${t('cancel')}</button>
     </div>
-  </div>` : ''}
+  </div>`;
+  })() : ''}
   ${S.createdCredentials ? `<div class="credential-card">
     <h3>${t('accountCreated')}</h3>
     <p>${t('shareCredentials')}</p>
@@ -1064,7 +1094,7 @@ function asha() {
         ${r.ashaResponse ? `<span class="request-state">${t(r.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit')}</span>` : ''}
         ${r.visitedAt ? `<span class="request-state">${t('visitRecorded')}: ${esc(new Date(r.visitedAt).toLocaleString(getLocale()))}</span>` : ''}
         <div class="row request-actions">
-          <button class="btn sm" onclick="viewRequestDetails(${m.id},'${esc(r.id)}')">${t('viewDetails')}</button>
+          <button class="btn sm" onclick="viewRequestDetails('${esc(String(m.id))}','${esc(r.id)}')">${t('viewDetails')}</button>
           ${!r.visitedAt ? `<button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','on-my-way')">${t('ashaOnWayAction')}</button>
           <button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','scheduled')">${t('ashaWillVisitAction')}</button>` : ''}
         </div>
@@ -1101,7 +1131,7 @@ function asha() {
 // ---------- Mother Detail & Unified Speech Visit ----------
 window.applyVisitVoice = raw => {
   const txt = (raw ?? $('#vtxt')?.value ?? '').trim();
-  if (!txt) { fail(); return; }
+  if (!txt) { toast(t('voiceFillPh')); return; }
   const p = parseSpeech(txt);
   S.v.txt = txt;
   if (p.temp) S.v.temp = p.temp;
@@ -1141,7 +1171,8 @@ window.respondToRequest = async (id, status) => {
 };
 
 function mother() {
-  const m = S.mothers.find(x => x.id === S.cur);
+  const m = findMotherById(S.cur);
+  if (!m) return `<div class="panel"><p>${t('noMatch')}</p><button class="btn" onclick="go('asha')">${t('back')}</button></div>`;
   const tri = lastTri(m);
   const name = dispName(m);
   const initial = (name || '?').trim().charAt(0);
@@ -1220,7 +1251,7 @@ function mother() {
       </select>
     </label>` : ''}
     <p class="note" style="margin-top:0">${t('voiceFillHint')}</p>
-    ${voiceWidget("rec(applyVisitVoice,'vtxt')", 'vtxt', t('voiceFillPh'), S.v.txt, 'voiceFillEx', "applyVisitVoice($('#vtxt').value)", t('applyText'), true)}
+    ${voiceWidget("rec(applyVisitVoice,'vtxt')", 'vtxt', t('voiceFillPh'), S.v.txt, 'voiceFillEx', "applyVisitVoice($('#vtxt').value)", t('applyText'), true, 'S.v.txt=this.value')}
     ${parsedChips.length ? `<div class="tags" style="margin-bottom:14px">${parsedChips.map(c => `<span class="tag">${c}</span>`).join('')}</div>` : ''}
     <p class="hint" style="font-size:14.5px;margin-bottom:4px">${t('vitalsTitle')}</p>
     <div class="vitals-grid">
@@ -1245,25 +1276,28 @@ function mother() {
 }
 
 function collectVisit(m) {
-  const bp = $('#bpr')?.value || S.v.bp || '';
+  const bp = $('#bpr')?.value ?? S.v.bp ?? '';
   return {
-    requestId: $('#visit-request')?.value || S.v.requestId || '',
-    d: t('day') + ' ' + (m.deliveryDays ?? m.day ?? ''),
+    requestId: $('#visit-request')?.value ?? S.v.requestId ?? '',
+    d: m.stage === 'pregnant'
+      ? stageSummary(m).slice(0, 40)
+      : `${t('day')} ${m.deliveryDays ?? m.day ?? ''}`.trim(),
     signs: [...(S.vs || [])],
     tri: triage(S.vs || [], bp),
-    txt: $('#vtxt')?.value || S.v.txt || '',
-    temp: $('#tmp')?.value || S.v.temp || '',
-    wt: $('#wgt')?.value || S.v.wt || '',
+    txt: $('#vtxt')?.value ?? S.v.txt ?? '',
+    temp: $('#tmp')?.value ?? S.v.temp ?? '',
+    wt: $('#wgt')?.value ?? S.v.wt ?? '',
     bp,
-    motherCondition: $('#visit-mother-condition')?.value || S.v.motherCondition || '',
-    babyCondition: $('#visit-baby-condition')?.value || S.v.babyCondition || '',
-    actions: $('#visit-actions')?.value || S.v.actions || '',
-    recommendation: $('#visit-recommendation')?.value || S.v.recommendation || ''
+    motherCondition: $('#visit-mother-condition')?.value ?? S.v.motherCondition ?? '',
+    babyCondition: $('#visit-baby-condition')?.value ?? S.v.babyCondition ?? '',
+    actions: $('#visit-actions')?.value ?? S.v.actions ?? '',
+    recommendation: $('#visit-recommendation')?.value ?? S.v.recommendation ?? ''
   };
 }
 
 window.saveVisitDraft = async () => {
-  const m = S.mothers.find(x => x.id === S.cur);
+  const m = findMotherById(S.cur);
+  if (!m) return;
   const draft = collectVisit(m);
   try {
     const result = await apiRequest(`/api/asha/mothers/${encodeURIComponent(m.username)}/visit-draft`, {
@@ -1280,7 +1314,8 @@ window.saveVisitDraft = async () => {
 };
 
 window.saveVisit = async () => {
-  const m = S.mothers.find(x => x.id === S.cur);
+  const m = findMotherById(S.cur);
+  if (!m) return;
   const visit = collectVisit(m);
   try {
     await apiRequest(`/api/asha/mothers/${encodeURIComponent(m.username)}/visits`, {
@@ -1298,7 +1333,8 @@ window.saveVisit = async () => {
 };
 
 window.refer = async () => {
-  const mother = S.mothers.find(x => x.id === S.cur);
+  const mother = findMotherById(S.cur);
+  if (!mother) return;
   try {
     await apiRequest(`/api/asha/mothers/${encodeURIComponent(mother.username)}/refer`, { method: 'POST' });
     await loadAshaData();
@@ -1338,7 +1374,7 @@ function report() {
         <thead><tr><th>${t('name')}</th><th>${t('day')}</th><th>${t('vis')}</th><th>${t('signs')}</th><th>${t('stat')}</th></tr></thead>
         <tbody>${r.map(x => `<tr>
           <td><b>${esc(x.n)}</b></td>
-          <td>${x.d}</td>
+          <td>${esc(x.d)}</td>
           <td>${x.v}</td>
           <td>${esc(x.s)}</td>
           <td><span class="status-pill sp-${x.tri}">${esc(x.st)}</span></td>
@@ -1354,12 +1390,18 @@ function report() {
 }
 
 window.csv = () => {
-  const h = [t('name'), t('day'), t('vis'), t('signs'), t('stat')], q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const safeCell = v => {
+    const s = String(v ?? '');
+    return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  };
+  const h = [t('name'), t('day'), t('vis'), t('signs'), t('stat')], q = v => '"' + safeCell(v).replace(/"/g, '""') + '"';
   const txt = '\ufeff' + [h, ...rows().map(x => [x.n, x.d, x.v, x.s, x.st])].map(r => r.map(q).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+  a.href = url;
   a.download = `asha-report-${S.lang}.csv`;
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 async function refreshMotherRequests() {
@@ -1392,6 +1434,15 @@ async function restoreSession() {
 let lastMotherRefreshError = 0;
 setInterval(() => {
   refreshMotherRequests().catch(error => {
+    if (error.status === 401) {
+      S.user = null;
+      S.requestDraft = null;
+      S.complaintDraft = null;
+      S.lastRequestId = null;
+      toast(t('sessionExpired'));
+      go('motherLogin');
+      return;
+    }
     if (Date.now() - lastMotherRefreshError > 60000) {
       toast(error.message || t('requestFailed'));
       lastMotherRefreshError = Date.now();
