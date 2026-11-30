@@ -13,6 +13,7 @@ process.env.SARVAM_API_KEY = '';
 process.env.COOKIE_SECURE = 'false';
 
 const { app, ready } = require('../server');
+const vercelHandler = require('../api/index');
 const { store } = require('../lib/api');
 const { verifyPassword } = require('../lib/passwords');
 
@@ -306,4 +307,22 @@ test('assigned accounts use password hashes and complaints stay stored after 24 
   }
   const throttled = await post('/api/tts', { text: 'hello' }, motherCookie);
   assert.equal(throttled.status, 429);
+
+  // Tampered session cookies are rejected and logout revokes the token
+  const tamperedCookie = motherCookie.slice(0, -4) + 'AAAA';
+  assert.equal((await fetch(base + '/api/auth/session', { headers: { Cookie: tamperedCookie } })).status, 401);
+  assert.equal((await post('/api/auth/logout', {}, motherCookie)).status, 200);
+  assert.equal((await fetch(base + '/api/auth/session', { headers: { Cookie: motherCookie } })).status, 401);
+
+  // Vercel serverless entrypoint handles requests cleanly
+  const http = require('node:http');
+  const vercelServer = http.createServer((req, res) => vercelHandler(req, res));
+  await new Promise(resolve => vercelServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const vRes = await fetch(`http://127.0.0.1:${vercelServer.address().port}/api/health`);
+    assert.equal(vRes.status, 200);
+    assert.equal((await vRes.json()).ok, true);
+  } finally {
+    await new Promise(resolve => vercelServer.close(resolve));
+  }
 });

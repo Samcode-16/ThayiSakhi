@@ -29,6 +29,8 @@ const KANNADA_KEYTERMS = [
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) {
   app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+} else if (process.env.VERCEL) {
+  app.set('trust proxy', 1);
 }
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

@@ -317,3 +317,23 @@ test('DynamoRecordStore.markReferred aliases reserved keyword ref and checks exi
   };
   await assert.rejects(() => store.markReferred('missing'), { code: 'NOT_FOUND' });
 });
+
+test('createRecordStore requires cloud database on Vercel when DATA_FILE is unset', () => {
+  const prev = {
+    VERCEL: process.env.VERCEL,
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    DYNAMODB_TABLE: process.env.DYNAMODB_TABLE,
+    DATA_FILE: process.env.DATA_FILE
+  };
+  try {
+    process.env.VERCEL = '1';
+    process.env.SUPABASE_URL = '';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+    process.env.DYNAMODB_TABLE = '';
+    process.env.DATA_FILE = '';
+    assert.throws(() => createRecordStore(), /SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/);
+  } finally {
+    Object.assign(process.env, prev);
+  }
+});
