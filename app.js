@@ -22,7 +22,7 @@ const S = {
   d: null,
   cur: null,
   vs: [],
-  v: { temp: '', wt: '', bp: '', txt: '' },
+  v: { temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '' },
   filter: 'all',
   q: '',
   showAdd: false
@@ -35,6 +35,9 @@ const t = (k, vars) => {
   return vars ? text.replace(/\{(\w+)\}/g, (_match, name) => vars[name] ?? '') : text;
 };
 const dispName = m => (S.lang === 'en' && m.nameEn) ? m.nameEn : m.name;
+const stageSummary = m => m.stage === 'pregnant'
+  ? t('stagePregnancySummary', { months: m.pregnancyMonths ?? 0, days: m.pregnancyDays ?? 0 })
+  : t('stagePostpartumSummary', { days: m.deliveryDays ?? m.day ?? 0, months: m.babyMonths ?? 0, babyDays: m.babyDays ?? 0 });
 const FACILITY_KEYS = ['facilityPhc', 'facilityTaluk', 'facilityDistrict', 'facilityDiscuss'];
 const facilityName = value => {
   const key = FACILITY_KEYS.find(k => value === k || value === STRINGS.kn[k] || value === STRINGS.en[k]);
@@ -482,8 +485,6 @@ function draw() {
 // ---------- Home Screen ----------
 function home() {
   if (S.user) return S.user.role === 'mother' ? portal() : asha();
-  const total = S.mothers.length;
-  const urgent = S.mothers.filter(m => lastTri(m) !== 'grn').length;
   return `<section class="hero-card">
     <div class="hero-copy">
       <div class="hero-brand-row">
@@ -515,8 +516,7 @@ function home() {
       <div class="role-body">
         <b>${t('asha')}</b>
         <div class="role-meta-pills">
-          <span class="mini-pill">${total} ${t('name')}</span>
-          ${urgent ? `<span class="mini-pill alert">${urgent} ${t('needVisit')}</span>` : ''}
+          <span class="mini-pill">${t('ashaSub')}</span>
         </div>
       </div>
       <span class="role-cta">${t('ashaCta')} ${SVG.chev}</span>
@@ -640,6 +640,7 @@ function motherRequestRow(m, r) {
     <b>${esc(r.description)}</b>
     <span>${esc(t('target_' + r.target))} · ${esc(r.symptoms.map(s => t('s_' + s)).join(', ') || t('noSymptomsListed'))} · ${esc(facilityName(r.facility))} · ${esc(new Date(r.createdAt).toLocaleString(getLocale()))}</span>
     <span class="request-state">${r.complaintAt ? t('complaintRaised') : r.visitedAt ? t('visitRecorded') : t('requestSentStatus')}</span>
+    ${r.ashaResponse ? `<span class="worker-response">${t(r.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit')}</span>` : ''}
     ${phone && canCall ? `<a href="tel:${esc(m.ashaPhone.replace(/[^\d+]/g, ''))}">${t('callAsha')}</a>` : ''}
     ${canComplain ? `<button class="btn n sm" onclick="raiseComplaint('${esc(r.id)}')">${t('raiseComplaint')}</button>` : ''}
   </article>`;
@@ -750,6 +751,7 @@ function requestSent() {
   <div class="panel followup-panel">
     <h3>${t('followUpTitle')}</h3>
     <p>${t('followUpBody')}</p>
+    ${req.ashaResponse ? `<p class="worker-response">${t(req.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit')}</p>` : ''}
     ${req.visitedAt
       ? `<p class="note">${t('visitRecorded')}</p>`
       : phone && canCall
@@ -840,11 +842,27 @@ window.tog = s => {
 
 // ---------- ASHA Dashboard ----------
 function openMother(id) {
+  const mother = S.mothers.find(item => item.id === id);
   S.cur = id;
-  S.vs = [];
-  S.v = { temp: '', wt: '', bp: '', txt: '' };
+  S.vs = mother && mother.visitDraft && Array.isArray(mother.visitDraft.signs) ? [...mother.visitDraft.signs] : [];
+  const pendingRequestId = mother && mother.visitDraft && (mother.requests || []).some(request =>
+    request.id === mother.visitDraft.requestId && !request.visitedAt
+  ) ? mother.visitDraft.requestId : '';
+  S.v = {
+    temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '',
+    ...(mother && mother.visitDraft ? mother.visitDraft : {}),
+    requestId: pendingRequestId
+  };
   go('mother');
 }
+
+window.updateMotherStage = stage => {
+  const pregnant = stage === 'pregnant';
+  const pregnancy = $('#pregnancy-fields');
+  const postpartum = $('#postpartum-fields');
+  if (pregnancy) pregnancy.hidden = !pregnant;
+  if (postpartum) postpartum.hidden = pregnant;
+};
 
 window.setFilter = f => {
   S.filter = f;
@@ -861,10 +879,27 @@ window.addMotherRecord = async () => {
   if (!name) { toast(t('motherName')); return; }
   const phone = ($('#new-asha-phone')?.value || '').trim();
   if (!/^\+?[0-9\s()-]{8,20}$/.test(phone)) { toast(t('validPhone')); return; }
+  const stage = $('#new-stage')?.value || 'postpartum';
+  const username = ($('#new-username')?.value || '').trim().toLowerCase();
+  const password = $('#new-password')?.value || '';
+  if (!!username !== !!password) { toast(t('credentialPairRequired')); return; }
   try {
     const result = await apiRequest('/api/asha/mothers', {
       method: 'POST',
-      body: JSON.stringify({ name, day: $('#new-day')?.value, ashaPhone: phone })
+      body: JSON.stringify({
+        name,
+        username,
+        password,
+        ashaPhone: phone,
+        stage,
+        pregnancyMonths: $('#pregnancy-months')?.value,
+        pregnancyDays: $('#pregnancy-days')?.value,
+        deliveryDays: $('#delivery-days')?.value,
+        babyMonths: $('#baby-months')?.value,
+        babyDays: $('#baby-days')?.value,
+        motherCondition: $('#new-mother-condition')?.value,
+        babyCondition: $('#new-baby-condition')?.value
+      })
     });
     S.createdCredentials = { name, ...result.credentials };
     await loadAshaData();
@@ -890,7 +925,7 @@ function renderMotherCards() {
     const tri = lastTri(m);
     const last = m.hist[m.hist.length - 1];
     const signsTxt = last?.signs?.length ? last.signs.map(s => t('s_' + s)).join(', ') : '';
-    const extra = [last?.temp ? last.temp + '°F' : '', last?.bp || '', signsTxt].filter(Boolean).join(' · ');
+    const extra = [stageSummary(m), m.motherCondition || m.babyCondition || '', last?.temp ? last.temp + '°F' : '', last?.bp || '', signsTxt].filter(Boolean).join(' · ');
     const name = dispName(m);
     const initial = (name || '?').trim().charAt(0);
     return `<div class="patient-card" onclick="openMother(${m.id})">
@@ -898,7 +933,7 @@ function renderMotherCards() {
       <div class="patient-main">
         <div class="patient-row1">
           <b>${esc(name)}</b>
-          <span class="day-pill">${t('day')} ${m.day}</span>
+          <span class="day-pill">${esc(stageSummary(m))}</span>
           ${m.ref ? `<span class="ref-pill">${t('refd')}</span>` : ''}
         </div>
         <div class="patient-sub">${extra ? esc(extra) : t('noVisits')}</div>
@@ -918,7 +953,16 @@ function asha() {
   const all = S.mothers;
   const cnt = k => all.filter(m => lastTri(m) === k).length;
   const requests = all.flatMap(m => (m.requests || []).map(r => ({ mother: m, request: r })))
-    .sort((a, b) => Number(!!b.request.complaintAt) - Number(!!a.request.complaintAt) || new Date(a.request.createdAt) - new Date(b.request.createdAt));
+    .sort((a, b) => Number(b.request.severity === 'red' && !b.request.visitedAt) - Number(a.request.severity === 'red' && !a.request.visitedAt) || new Date(a.request.createdAt) - new Date(b.request.createdAt));
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const visitedThisMonth = all.filter(m => (m.hist || []).some(visit => {
+    if (!visit.createdAt) return false;
+    const date = new Date(visit.createdAt);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}` === month;
+  })).length;
+  const pendingRequests = requests.filter(({ request }) => !request.visitedAt);
+  const emergencyMothers = new Set(pendingRequests.filter(({ request }) => request.severity === 'red').map(({ mother }) => mother.username)).size;
   return `<div class="dash-top">
     <h2 class="dash-title">${t('dash')}</h2>
     <div class="dash-actions">
@@ -927,14 +971,41 @@ function asha() {
     </div>
   </div>
 
+  <section class="dashboard-metrics" aria-label="${t('ashaDashboardStats')}">
+    <article class="metric-card"><b>${visitedThisMonth}</b><span>${t('visitedThisMonth')}</span></article>
+    <article class="metric-card"><b>${pendingRequests.length}</b><span>${t('requestedVisits')}</span></article>
+    <article class="metric-card metric-urgent"><b>${emergencyMothers}</b><span>${t('emergencyVisits')}</span></article>
+    <article class="metric-card"><b>${requests.length}</b><span>${t('problemsReceived')}</span></article>
+  </section>
+
   ${S.showAdd ? `<div class="panel" style="border-color:var(--teal-border)">
     <p class="hint">${t('addMother')}</p>
-    <div class="row" style="margin-bottom:10px">
-      <input id="new-name" placeholder="${t('motherNamePh')}" aria-label="${t('motherName')}">
-      <input id="new-day" type="number" min="1" max="180" value="1" style="max-width:120px" aria-label="${t('postpartumDay')}">
+    <div class="profile-form-grid">
+      <label class="profile-field"><span>${t('motherName')}</span><input id="new-name" placeholder="${t('motherNamePh')}" required></label>
+      <label class="profile-field"><span>${t('ashaPhone')}</span><input id="new-asha-phone" type="tel" inputmode="tel" placeholder="${t('ashaPhonePlaceholder')}" required></label>
+      <label class="profile-field"><span>${t('username')}</span><input id="new-username" autocomplete="off" minlength="3" maxlength="48" pattern="[a-zA-Z0-9_-]+" placeholder="${t('autoGenerateHint')}"></label>
+      <label class="profile-field"><span>${t('password')}</span><input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="${t('autoGenerateHint')}"></label>
+      <label class="profile-field"><span>${t('careStage')}</span>
+        <select id="new-stage" onchange="updateMotherStage(this.value)">
+          <option value="postpartum">${t('postpartum')}</option>
+          <option value="pregnant">${t('pregnant')}</option>
+        </select>
+      </label>
     </div>
-    <label class="field-label" for="new-asha-phone">${t('ashaPhone')}</label>
-    <input id="new-asha-phone" type="tel" inputmode="tel" placeholder="${t('ashaPhonePlaceholder')}" required>
+    <div id="pregnancy-fields" class="profile-form-grid" hidden>
+      <label class="profile-field"><span>${t('pregnancyMonths')}</span><input id="pregnancy-months" type="number" min="1" max="9" value="7"></label>
+      <label class="profile-field"><span>${t('pregnancyDays')}</span><input id="pregnancy-days" type="number" min="0" max="30" value="0"></label>
+    </div>
+    <div id="postpartum-fields" class="profile-form-grid">
+      <label class="profile-field"><span>${t('deliveryDays')}</span><input id="delivery-days" type="number" min="0" max="3650" value="1"></label>
+      <label class="profile-field"><span>${t('babyMonths')}</span><input id="baby-months" type="number" min="0" max="60" value="0"></label>
+      <label class="profile-field"><span>${t('babyDays')}</span><input id="baby-days" type="number" min="0" max="30" value="1"></label>
+    </div>
+    <div class="profile-form-grid">
+      <label class="profile-field"><span>${t('motherCondition')}</span><textarea id="new-mother-condition" rows="2"></textarea></label>
+      <label class="profile-field"><span>${t('babyCondition')}</span><textarea id="new-baby-condition" rows="2"></textarea></label>
+    </div>
+    <p class="note">${t('credentialSetupHint')}</p>
     <div class="row">
       <button class="btn sm y" onclick="addMotherRecord()">${t('addSave')}</button>
       <button class="btn sm n" onclick="toggleAddForm()">${t('cancel')}</button>
@@ -958,7 +1029,13 @@ function asha() {
         <span>${esc(r.symptoms.map(s => t('s_' + s)).join(', ') || t('noSymptomsListed'))} · ${esc(facilityName(r.facility))}</span>
         <span>${esc(new Date(r.createdAt).toLocaleString(getLocale()))}${r.complaintAt ? ` · ${t('complaintAt')} ${esc(new Date(r.complaintAt).toLocaleString(getLocale()))}` : ''}</span>
         ${r.severity === 'red' ? `<strong class="staff-priority">${t('staffPriority')}</strong>` : ''}
-        ${r.visitedAt ? `<span class="request-state">${t('visitRecorded')}: ${esc(new Date(r.visitedAt).toLocaleString(getLocale()))}</span>` : `<button class="btn n sm" onclick="recordRequestVisit('${esc(r.id)}')">${t('markVisited')}</button>`}
+        ${r.ashaResponse ? `<span class="request-state">${t(r.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit')}</span>` : ''}
+        ${r.visitedAt ? `<span class="request-state">${t('visitRecorded')}: ${esc(new Date(r.visitedAt).toLocaleString(getLocale()))}</span>` : ''}
+        <div class="row request-actions">
+          <button class="btn sm" onclick="viewRequestDetails(${m.id},'${esc(r.id)}')">${t('viewDetails')}</button>
+          ${!r.visitedAt ? `<button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','on-my-way')">${t('ashaOnWayAction')}</button>
+          <button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','scheduled')">${t('ashaWillVisitAction')}</button>` : ''}
+        </div>
       </article>`).join('')}</div>` : `<p class="note">${t('noRequests')}</p>`}
   </section>
 
@@ -1004,12 +1081,28 @@ window.applyVisitVoice = raw => {
   draw();
 };
 
-window.recordRequestVisit = async id => {
+window.viewRequestDetails = (id, requestId) => {
+  openMother(id);
+  if (requestId) {
+    S.v.requestId = requestId;
+    draw();
+  }
+};
+
+window.selectVisitRequest = id => {
+  S.v.requestId = id;
+  draw();
+};
+
+window.respondToRequest = async (id, status) => {
   try {
-    await apiRequest(`/api/asha/requests/${encodeURIComponent(id)}/visited`, { method: 'POST' });
+    await apiRequest(`/api/asha/requests/${encodeURIComponent(id)}/response`, {
+      method: 'POST',
+      body: JSON.stringify({ status })
+    });
     await loadAshaData();
     draw();
-    toast('✔ ' + t('visitRecorded'));
+    toast('✔ ' + t(status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit'));
   } catch (error) {
     toast(error.message || t('requestFailed'));
   }
@@ -1020,6 +1113,7 @@ function mother() {
   const tri = lastTri(m);
   const name = dispName(m);
   const initial = (name || '?').trim().charAt(0);
+  const pendingRequests = (m.requests || []).filter(request => !request.visitedAt);
   const parsedChips = [
     S.v.temp ? `${SVG.temp} ${esc(S.v.temp)}°F` : '',
     S.v.wt ? `${SVG.wt} ${esc(S.v.wt)} ${t('kgUnit')}` : '',
@@ -1033,7 +1127,7 @@ function mother() {
       <div>
         <div class="patient-row1">
           <b>${esc(name)}</b>
-          <span class="day-pill">${t('day')} ${m.day}</span>
+          <span class="day-pill">${esc(stageSummary(m))}</span>
           ${m.ref ? `<span class="ref-pill">${t('refd')}</span>` : ''}
         </div>
         <span class="patient-sub">${m.hist.length} ${t('vis')}</span>
@@ -1041,6 +1135,29 @@ function mother() {
     </div>
     <span class="status-pill sp-${tri}">${t(tri)}</span>
   </div>
+
+  <div class="panel profile-summary">
+    <h3 class="panel-title">${t('currentConditions')}</h3>
+    <p><b>${t('motherCondition')}:</b> ${esc(m.motherCondition || t('notRecorded'))}</p>
+    ${m.stage !== 'pregnant' ? `<p><b>${t('babyCondition')}:</b> ${esc(m.babyCondition || t('notRecorded'))}</p>` : ''}
+    ${m.currentConditionUpdatedAt ? `<p class="note">${t('lastUpdated')}: ${esc(new Date(m.currentConditionUpdatedAt).toLocaleString(getLocale()))}</p>` : ''}
+  </div>
+
+  ${(m.requests || []).length ? `<div class="panel">
+    <h3 class="panel-title">${t('incomingRequests')}</h3>
+    <div class="request-history">${m.requests.slice().reverse().map(r => `<article class="request-row ${r.severity === 'red' ? 'complaint-row' : ''}">
+      <div class="request-row-head"><b>${esc(t('target_' + r.target))}</b><span class="request-state">${r.visitedAt ? t('visitRecorded') : r.ashaResponse ? t(r.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit') : t('requestReceived')}</span></div>
+      <span>${esc(r.description)}</span>
+      <span>${esc(r.symptoms.map(s => t('s_' + s)).join(', ') || t('noSymptomsListed'))} · ${esc(facilityName(r.facility))}</span>
+      ${r.severity === 'red' ? `<strong class="staff-priority">${t('staffPriority')}</strong>` : ''}
+      ${r.complaintAt ? `<span class="request-state">${t('complaintRaised')}: ${esc(new Date(r.complaintAt).toLocaleString(getLocale()))}</span>` : ''}
+      <div class="row request-actions">
+        <button class="btn sm ${S.v.requestId === r.id ? 'y' : 'n'}" onclick="selectVisitRequest('${esc(r.id)}')">${S.v.requestId === r.id ? t('selectedRequest') : t('linkVisitToRequest')}</button>
+        ${!r.visitedAt ? `<button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','on-my-way')">${t('ashaOnWayAction')}</button>
+        <button class="btn n sm" onclick="respondToRequest('${esc(r.id)}','scheduled')">${t('ashaWillVisitAction')}</button>` : ''}
+      </div>
+    </article>`).join('')}</div>
+  </div>` : ''}
 
   <div class="panel">
     <p class="hint">${t('hist')}</p>
@@ -1053,12 +1170,23 @@ function mother() {
       <div class="tl-body">
         ${h.signs.map(s => t('s_' + s)).join(', ') || t('none')}
         ${h.temp ? ` · ${esc(h.temp)}°F` : ''}${h.bp ? ` · ${esc(h.bp)}` : ''}${h.wt ? ` · ${esc(h.wt)} ${t('kgUnit')}` : ''}
+        ${h.motherCondition ? `<p><b>${t('motherCondition')}:</b> ${esc(h.motherCondition)}</p>` : ''}
+        ${h.babyCondition ? `<p><b>${t('babyCondition')}:</b> ${esc(h.babyCondition)}</p>` : ''}
+        ${h.actions ? `<p><b>${t('actionsTaken')}:</b> ${esc(h.actions)}</p>` : ''}
+        ${h.recommendation ? `<p><b>${t('recommendation')}:</b> ${esc(h.recommendation)}</p>` : ''}
       </div>
     </div>`).join('')}</div>` : `<p class="note">${t('noVisits')}</p>`}
   </div>
 
   <div class="panel">
     <p class="hint">${t('visit')}</p>
+    ${m.visitDraft ? `<p class="draft-status">${t('draftSavedAt')} ${esc(new Date(m.visitDraft.updatedAt).toLocaleString(getLocale()))}</p>` : ''}
+    ${pendingRequests.length ? `<label class="profile-field visit-request-field"><span>${t('linkVisitToRequest')}</span>
+      <select id="visit-request" onchange="S.v.requestId=this.value">
+        <option value="">${t('noLinkedRequest')}</option>
+        ${pendingRequests.map(request => `<option value="${esc(request.id)}" ${S.v.requestId === request.id ? 'selected' : ''}>${esc(request.description)}</option>`).join('')}
+      </select>
+    </label>` : ''}
     <p class="note" style="margin-top:0">${t('voiceFillHint')}</p>
     ${voiceWidget("rec(applyVisitVoice,'vtxt')", 'vtxt', t('voiceFillPh'), S.v.txt, 'voiceFillEx', "applyVisitVoice($('#vtxt').value)", t('applyText'), true)}
     ${parsedChips.length ? `<div class="tags" style="margin-bottom:14px">${parsedChips.map(c => `<span class="tag">${c}</span>`).join('')}</div>` : ''}
@@ -1068,34 +1196,67 @@ function mother() {
       <div class="vf"><label>${SVG.wt} ${t('wt')}</label><input id="wgt" inputmode="decimal" value="${esc(S.v.wt)}" oninput="S.v.wt=this.value" placeholder="52"></div>
       <div class="vf"><label>${SVG.bp} ${t('bp')}</label><input id="bpr" value="${esc(S.v.bp)}" oninput="S.v.bp=this.value" placeholder="120/80"></div>
     </div>
+    <div class="visit-notes-grid">
+      <label class="profile-field"><span>${t('motherCondition')}</span><textarea id="visit-mother-condition" rows="2" oninput="S.v.motherCondition=this.value">${esc(S.v.motherCondition)}</textarea></label>
+      ${m.stage !== 'pregnant' ? `<label class="profile-field"><span>${t('babyCondition')}</span><textarea id="visit-baby-condition" rows="2" oninput="S.v.babyCondition=this.value">${esc(S.v.babyCondition)}</textarea></label>` : ''}
+      <label class="profile-field"><span>${t('actionsTaken')}</span><textarea id="visit-actions" rows="2" oninput="S.v.actions=this.value">${esc(S.v.actions)}</textarea></label>
+      <label class="profile-field"><span>${t('recommendation')}</span><textarea id="visit-recommendation" rows="2" oninput="S.v.recommendation=this.value">${esc(S.v.recommendation)}</textarea></label>
+    </div>
     <p class="hint" style="font-size:14.5px;margin-bottom:8px">${t('signsTitle')}</p>
     <div class="sign-grid" style="margin-bottom:16px">${SIGNS.map(s => signCard(s, (S.vs || []).includes(s))).join('')}</div>
     <div class="row">
+      <button class="btn n lg" onclick="saveVisitDraft()">${t('saveDraft')}</button>
       <button class="btn y lg" onclick="saveVisit()">${SVG.checkLg} ${t('save')}</button>
       <button class="btn soft-r lg" onclick="refer()">${t('refer')}</button>
     </div>
   </div>`;
 }
 
-window.saveVisit = async () => {
-  const m = S.mothers.find(x => x.id === S.cur), sg = S.vs || [];
-  const bpVal = S.v.bp || $('#bpr')?.value || '';
-  const visit = {
-    d: t('day') + ' ' + m.day,
-    signs: [...sg],
-    tri: triage(sg, bpVal),
-    txt: S.v.txt || '',
-    temp: S.v.temp || $('#tmp')?.value || '',
-    wt: S.v.wt || $('#wgt')?.value || '',
-    bp: bpVal
+function collectVisit(m) {
+  const bp = $('#bpr')?.value || S.v.bp || '';
+  return {
+    requestId: $('#visit-request')?.value || S.v.requestId || '',
+    d: t('day') + ' ' + (m.deliveryDays ?? m.day ?? ''),
+    signs: [...(S.vs || [])],
+    tri: triage(S.vs || [], bp),
+    txt: $('#vtxt')?.value || S.v.txt || '',
+    temp: $('#tmp')?.value || S.v.temp || '',
+    wt: $('#wgt')?.value || S.v.wt || '',
+    bp,
+    motherCondition: $('#visit-mother-condition')?.value || S.v.motherCondition || '',
+    babyCondition: $('#visit-baby-condition')?.value || S.v.babyCondition || '',
+    actions: $('#visit-actions')?.value || S.v.actions || '',
+    recommendation: $('#visit-recommendation')?.value || S.v.recommendation || ''
   };
+}
+
+window.saveVisitDraft = async () => {
+  const m = S.mothers.find(x => x.id === S.cur);
+  const draft = collectVisit(m);
+  try {
+    const result = await apiRequest(`/api/asha/mothers/${encodeURIComponent(m.username)}/visit-draft`, {
+      method: 'PUT',
+      body: JSON.stringify(draft)
+    });
+    m.visitDraft = result.visitDraft;
+    S.v = { ...draft, updatedAt: result.visitDraft.updatedAt };
+    draw();
+    toast('✔ ' + t('saveDraft'));
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
+};
+
+window.saveVisit = async () => {
+  const m = S.mothers.find(x => x.id === S.cur);
+  const visit = collectVisit(m);
   try {
     await apiRequest(`/api/asha/mothers/${encodeURIComponent(m.username)}/visits`, {
       method: 'POST',
       body: JSON.stringify(visit)
     });
     S.vs = [];
-    S.v = { temp: '', wt: '', bp: '', txt: '' };
+    S.v = { temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '' };
     await loadAshaData();
     toast('✔ ' + t('save'));
     go('asha');
@@ -1120,7 +1281,7 @@ window.refer = async () => {
 function rows() {
   return S.mothers.map(m => ({
     n: dispName(m),
-    d: m.day,
+    d: stageSummary(m),
     v: m.hist.length,
     s: [...new Set(m.hist.flatMap(h => h.signs))].map(x => t('s_' + x)).join(', ') || t('none'),
     tri: lastTri(m),
@@ -1169,6 +1330,21 @@ window.csv = () => {
   a.click();
 };
 
+async function refreshMotherRequests() {
+  if (!S.user || S.user.role !== 'mother') return;
+  const result = await apiRequest('/api/mother/requests');
+  const previous = new Map((S.user.requests || []).map(request => [request.id, request.ashaResponse && request.ashaResponse.sentAt]));
+  const notified = result.requests.find(request =>
+    request.ashaResponse && request.ashaResponse.sentAt !== previous.get(request.id)
+  );
+  const changed = JSON.stringify(S.user.requests || []) !== JSON.stringify(result.requests);
+  S.user.requests = result.requests;
+  if (notified) {
+    toast(t(notified.ashaResponse.status === 'on-my-way' ? 'ashaOnWay' : 'ashaWillVisit'));
+  }
+  if (changed && ['portal', 'requestSent'].includes(S.screen)) draw();
+}
+
 async function restoreSession() {
   try {
     const result = await apiRequest('/api/auth/session');
@@ -1180,6 +1356,16 @@ async function restoreSession() {
     draw();
   }
 }
+
+let lastMotherRefreshError = 0;
+setInterval(() => {
+  refreshMotherRequests().catch(error => {
+    if (Date.now() - lastMotherRefreshError > 60000) {
+      toast(error.message || t('requestFailed'));
+      lastMotherRefreshError = Date.now();
+    }
+  });
+}, 15000);
 
 fetch('/api/health').then(r => r.json()).then(j => { S.hasServerStt = !!j.stt; S.hasServerTts = !!j.tts; draw(); }).catch(() => { S.hasServerStt = false; });
 draw();

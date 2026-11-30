@@ -109,4 +109,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, transcribeSarvam };
+module.exports = { app, ready, transcribeSarvam };

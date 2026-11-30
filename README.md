@@ -21,11 +21,14 @@ npm start
 
 ## Demo flow
 
-- Sign in as an ASHA worker with `asha1` / `1234`.
-- The ASHA worker can add a mother and privately share the generated user ID and password.
+- Sign in as ASHA worker Saroja with `saroja` / `3456`.
+- Sign in as mother Lakshmi with `lakshmi` / `1234`. The other five fictional mothers appear in Saroja's roster but their demo accounts are disabled.
+- The ASHA worker can add a mother, enter pregnancy or postpartum/baby-age details and current conditions, then choose credentials or privately share generated ones.
 - Sign in through the mother portal with `lakshmi` / `1234`, or use the newly created account.
 - A mother can submit a request for herself, her baby, or both; choose symptoms and a preferred facility; and use voice input or read-aloud prompts.
-- The ASHA dashboard can record a visit against a request. The mother can call the worker after 10 hours without a visit and submit a complaint after 24 hours without a timely visit.
+- The ASHA dashboard summarizes monthly visits, pending requests, urgent follow-ups, and submitted problems. The worker can tell the mother she is on her way or plans to visit soon; the update appears in the mother portal while it is open.
+- Visit notes support drafts, temperature, current mother/baby condition, actions, and recommendations. Saving a visit updates the profile and can close a linked request.
+- The mother can call the worker after 10 hours without a visit and submit a complaint after 24 hours without a timely visit.
 - Complaints are stored in the prototype only; they are not sent to the Gram Panchayat or any other recipient.
 
 The demo accounts and passwords are public and must never be used for real personal or health data.
@@ -51,7 +54,7 @@ AI services to start or demonstrate the main workflow.
 
 Maternal requests do not show emergency or urgency labels. ASHA-only screening and visit tools use rule-based indicators,
 not an AI model. The mother-facing confirmation explains follow-up, and advises contacting a nearby health centre or 108
-if a problem becomes severe. This prototype does not send notifications or monitor whether a worker is available.
+if a problem becomes severe. Visit updates are in-app only; this prototype does not send push notifications or SMS, and does not monitor whether a worker is available.
 
 The local JSON file is not encrypted. Use fictional/demo data only; this project is not ready for production or real patient records.
 

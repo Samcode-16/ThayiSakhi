@@ -1700,9 +1700,79 @@ select option { padding: 8px; }
 .credential-card code { padding: 2px 6px; border-radius: 6px; background: #fff; }
 .complaint-row { border-color: var(--amber-border); background: var(--amber-soft); }
 .staff-priority { color: var(--red-dark); }
+.dashboard-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.metric-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+}
+.metric-card b {
+  display: block;
+  color: var(--teal-dark);
+  font-size: 24px;
+  line-height: 1.2;
+}
+.metric-card span { color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.metric-urgent { border-color: var(--red-border); background: var(--red-soft); }
+.metric-urgent b { color: var(--red-dark); }
+.profile-form-grid, .visit-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.profile-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.profile-field input, .profile-field textarea, .profile-field select {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+}
+.profile-field textarea { resize: vertical; }
+.visit-request-field { max-width: 640px; margin-bottom: 12px; }
+.request-actions { align-items: center; flex-wrap: wrap; }
+.worker-response, .draft-status {
+  display: inline-block;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--leaf-soft);
+  color: var(--leaf);
+  font-size: 13px;
+  font-weight: 700;
+}
+.draft-status { margin: 0 0 12px; }
+.profile-summary p { margin: 6px 0; }
+.patient-row1 .day-pill { white-space: normal; }
+
+@media (max-width: 680px) {
+  .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 @media (max-width: 520px) {
   .choice-grid { grid-template-columns: 1fr; }
+  .profile-form-grid, .visit-notes-grid { grid-template-columns: 1fr; }
   .portal-welcome, .request-confirmation { padding: 18px; }
   .account-chip { max-width: 76px; }
 }
