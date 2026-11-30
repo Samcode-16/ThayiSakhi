@@ -25,7 +25,8 @@ const S = {
   v: { temp: '', wt: '', bp: '', txt: '', motherCondition: '', babyCondition: '', actions: '', recommendation: '', requestId: '' },
   filter: 'all',
   q: '',
-  showAdd: false
+  showAdd: false,
+  confirmLogout: false
 };
 L = STRINGS[S.lang] || STRINGS.kn;
 
@@ -418,7 +419,7 @@ const head = () => `<header class="topbar">
       </button>
     </div>
     <div class="topbar-right">
-      ${S.user ? `<span class="account-chip">${esc(dispName(S.user))}</span><button class="btn n sm" onclick="logout()">${t('logout')}</button>` : ''}
+      ${S.user ? `<span class="account-chip">${esc(dispName(S.user))}</span><button class="btn n sm" onclick="requestLogout()">${t('logout')}</button>` : ''}
       <div class="lang-switch" role="group" aria-label="Language">
         <button class="lang-btn ${S.lang === 'kn' ? 'active' : ''}" onclick="setLang('kn')">ಕನ್ನಡ</button>
         <button class="lang-btn ${S.lang === 'en' ? 'active' : ''}" onclick="setLang('en')">EN</button>
@@ -475,11 +476,25 @@ function ambientBackdrop() {
   </div>`;
 }
 
+function logoutConfirmDialog() {
+  if (!S.confirmLogout || !S.user) return '';
+  return `<div class="confirm-backdrop" onclick="cancelLogout()">
+    <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="logout-confirm-title" onclick="event.stopPropagation()">
+      <h3 id="logout-confirm-title">${t('logoutConfirmTitle')}</h3>
+      <p class="note">${t('logoutConfirmBody')}</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn n" onclick="cancelLogout()">${t('cancel')}</button>
+        <button type="button" class="btn r" onclick="logout()">${t('logout')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function draw() {
   if (document.documentElement) document.documentElement.lang = S.lang;
   document.title = t('docTitle');
   const v = { home, motherLogin, ashaLogin, portal, request, requestSent, complaint, asha, mother, report }[S.screen]();
-  $('#app').innerHTML = ambientBackdrop() + head() + '<main class="shell">' + v + '</main>';
+  $('#app').innerHTML = ambientBackdrop() + head() + '<main class="shell">' + v + '</main>' + logoutConfirmDialog();
 }
 
 // ---------- Home Screen ----------
@@ -592,7 +607,24 @@ async function loginSubmit(role) {
   }
 }
 
+window.requestLogout = () => {
+  if (!S.user) return;
+  S.confirmLogout = true;
+  draw();
+};
+
+window.cancelLogout = () => {
+  if (!S.confirmLogout) return;
+  S.confirmLogout = false;
+  draw();
+};
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.confirmLogout) window.cancelLogout();
+});
+
 window.logout = async () => {
+  S.confirmLogout = false;
   try {
     await apiRequest('/api/auth/logout', { method: 'POST' });
   } catch (error) {
