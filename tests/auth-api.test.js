@@ -6,6 +6,8 @@ const path = require('node:path');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'thayisakhi-api-'));
 process.env.DATA_FILE = path.join(tempDir, 'records.json');
+process.env.SUPABASE_URL = '';
+process.env.SUPABASE_SERVICE_ROLE_KEY = '';
 process.env.DYNAMODB_TABLE = '';
 process.env.COOKIE_SECURE = 'false';
 

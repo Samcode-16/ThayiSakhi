@@ -40,6 +40,11 @@ By default, the server stores records in `data/thayisakhi.json`. Passwords are s
 Browser sessions use HttpOnly cookies and expire after eight hours; the in-memory sessions reset when the server restarts.
 Docker preserves the local JSON file in its `thayisakhi-data` volume.
 
+To use **Supabase (PostgreSQL)**:
+1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor.
+2. Copy `.env.example` to `.env` and set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ASHA_BOOTSTRAP_USERNAME`, and `ASHA_BOOTSTRAP_PASSWORD`. Never expose `SUPABASE_SERVICE_ROLE_KEY` to client-side code.
+3. Restart the server (`npm start`). It will bootstrap your ASHA worker account with salted `scrypt` password hashes and store all mothers, requests, visits, and complaints in Supabase.
+
 An **already-created** DynamoDB table can be selected by setting `DYNAMODB_TABLE` and `AWS_REGION` (default `ap-south-1`).
 The table must have string partition and sort keys named `PK` and `SK`. The server does not create AWS resources.
 Provide AWS permissions through the standard AWS credential chain or an attached IAM role; do not put AWS access keys in `.env`.

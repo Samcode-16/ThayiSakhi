@@ -97,11 +97,11 @@ app.post('/api/tts', async (req, res) => {
 
 if (require.main === module) {
   ready.then(() => {
+    const storeLabel = process.env.SUPABASE_URL
+      ? 'Supabase'
+      : (process.env.DYNAMODB_TABLE ? `DynamoDB (${process.env.AWS_REGION || 'ap-south-1'})` : 'local file');
     app.listen(PORT, () =>
-      console.log(
-        `ThayiSakhi (kn/en) on :${PORT}; data store:`,
-        process.env.DYNAMODB_TABLE ? `DynamoDB (${process.env.AWS_REGION || 'ap-south-1'})` : 'local file'
-      )
+      console.log(`ThayiSakhi (kn/en) on :${PORT}; data store: ${storeLabel}`)
     );
   }).catch(error => {
     console.error('ThayiSakhi data store failed to initialize:', error.message || error);
