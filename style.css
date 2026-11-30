@@ -1550,3 +1550,159 @@ tbody tr:hover { background: #F8FAFC; }
   body { background: #fff; font-size: 13px; }
   .panel { border: 0; box-shadow: none; padding: 0; }
 }
+
+/* Form controls */
+select {
+  width: 100%;
+  margin-top: 8px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--teal-border, #b7dcd9);
+  background: #fff;
+  font: inherit;
+  color: inherit;
+}
+
+select, select option { font-size: 16px; }
+select option { padding: 8px; }
+
+.auth-panel { max-width: 520px; margin: 24px auto; }
+.field-label {
+  display: block;
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.demo-hint {
+  margin: 18px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #F8FAFC;
+  color: var(--muted);
+  font-size: 13px;
+}
+.account-chip {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--teal-dark);
+}
+.portal-welcome, .request-confirmation {
+  margin-bottom: 16px;
+  padding: 24px;
+  border: 1px solid var(--teal-border);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(135deg, #F0F9F7, #FFFFFF);
+  box-shadow: var(--shadow-sm);
+}
+.portal-welcome h2, .request-confirmation h2 {
+  margin: 0 0 8px;
+  font-size: 23px;
+  line-height: 1.35;
+}
+.portal-welcome p { color: var(--muted); }
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 800;
+}
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 16px 0;
+}
+.choice-card {
+  min-height: 56px;
+  padding: 10px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.choice-card.selected {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+.prompt-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.prompt-row h2 { margin: 0; }
+.prompt-row .speak-chip { flex: none; }
+.request-symptom-card.selected {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+.request-symptom-card.selected .sign-icon-box { background: #D1FAE5; }
+.request-symptom-card.selected .sign-check { background: var(--teal); }
+.request-confirmation {
+  text-align: center;
+  border-color: var(--leaf-border);
+  background: linear-gradient(135deg, var(--leaf-soft), #FFFFFF);
+}
+.confirmation-check {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: var(--leaf);
+  color: #fff;
+}
+.followup-panel h3 { margin: 0; font-size: 18px; }
+.followup-panel p { color: var(--ink-2); }
+.call-worker { width: 100%; }
+.request-history { display: grid; gap: 10px; }
+.request-row {
+  display: grid;
+  gap: 5px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.request-row b { color: var(--ink); }
+.request-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.request-state {
+  width: fit-content;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+  font-size: 12px;
+  font-weight: 700;
+}
+.request-row a { color: var(--teal-dark); font-weight: 700; }
+.credential-card {
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--marigold-border);
+  border-radius: var(--radius-lg);
+  background: var(--marigold-soft);
+}
+.credential-card h3, .credential-card p { margin: 0 0 8px; }
+.credential-card code { padding: 2px 6px; border-radius: 6px; background: #fff; }
+.complaint-row { border-color: var(--amber-border); background: var(--amber-soft); }
+.staff-priority { color: var(--red-dark); }
+
+@media (max-width: 520px) {
+  .choice-grid { grid-template-columns: 1fr; }
+  .portal-welcome, .request-confirmation { padding: 18px; }
+  .account-chip { max-width: 76px; }
+}

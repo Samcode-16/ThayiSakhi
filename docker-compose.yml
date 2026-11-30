@@ -3,11 +3,22 @@ services:
     build: .
     ports:
       - "3000:3000"
-    env_file:
-      - path: .env
-        required: false
+    restart: unless-stopped
+    # Works with no .env file. If you create one (see .env.example), Compose
+    # reads it automatically for the ${...} values below.
     environment:
       - SARVAM_API_KEY=${SARVAM_API_KEY:-}
       - SARVAM_MODEL=${SARVAM_MODEL:-saaras:v4}
       - SARVAM_MODE=${SARVAM_MODE:-transcribe}
       - SARVAM_LANGUAGE=${SARVAM_LANGUAGE:-kn-IN}
+      - AWS_REGION=${AWS_REGION:-ap-south-1}
+      - DYNAMODB_TABLE=${DYNAMODB_TABLE:-}
+      - ASHA_BOOTSTRAP_USERNAME=${ASHA_BOOTSTRAP_USERNAME:-}
+      - ASHA_BOOTSTRAP_PASSWORD=${ASHA_BOOTSTRAP_PASSWORD:-}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - DATA_FILE=/app/data/thayisakhi.json
+    volumes:
+      - thayisakhi-data:/app/data
+
+volumes:
+  thayisakhi-data:

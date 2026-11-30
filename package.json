@@ -1,1 +1,19 @@
-{"name":"thayisakhi","version":"1.0.0","main":"server.js","dependencies":{"express":"^4.19.2"}}
+{
+  "name": "thayisakhi",
+  "version": "1.0.0",
+  "description": "Kannada + English voice-first maternal and newborn care assistant for ASHA workers and mothers",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/triage.test.js tests/auth-api.test.js",
+    "audio": "node scripts/generate-audio.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1180.0",
+    "@aws-sdk/lib-dynamodb": "^3.1180.0",
+    "express": "^4.19.2"
+  }
+}

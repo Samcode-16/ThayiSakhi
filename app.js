@@ -2,23 +2,23 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const seed = () => [
-  { id: 1, name: 'ಲಕ್ಷ್ಮಿ', nameEn: 'Lakshmi', day: 3, hist: [{ d: 'ದಿನ 2', signs: ['fever'], tri: 'yel', txt: '', temp: '100.2' }], ref: false },
-  { id: 2, name: 'ಸುನೀತಾ', nameEn: 'Sunitha', day: 14, hist: [{ d: 'ದಿನ 7', signs: [], tri: 'grn', txt: '', temp: '98.4' }], ref: false },
-  { id: 3, name: 'ಗೀತಾ', nameEn: 'Geetha', day: 28, hist: [{ d: 'ದಿನ 20', signs: ['feed', 'bleed'], tri: 'red', txt: '', temp: '99.0' }], ref: true }
-];
-
 const stored = JSON.parse(localStorage.getItem('ts') || 'null');
 const S = {
   lang: (stored && stored.lang === 'en') ? 'en' : 'kn',
-  mothers: (stored && Array.isArray(stored.mothers) && stored.mothers.length) ? stored.mothers : seed(),
+  mothers: [],
+  user: null,
   screen: 'home',
+  requestDraft: null,
+  complaintDraft: null,
+  lastRequestId: null,
+  createdCredentials: null,
   mr: null,
   sr: null,
   busy: false,
   sec: 0,
   fails: 0,
   hasServerStt: null,
+  hasServerTts: false,
   d: null,
   cur: null,
   vs: [],
@@ -30,13 +30,31 @@ const S = {
 L = STRINGS[S.lang] || STRINGS.kn;
 
 const getLocale = () => LOCALES[S.lang] || 'kn-IN';
-const t = k => (STRINGS[S.lang] && STRINGS[S.lang][k]) || STRINGS.kn[k] || '';
+const t = (k, vars) => {
+  const text = (STRINGS[S.lang] && STRINGS[S.lang][k]) || STRINGS.kn[k] || '';
+  return vars ? text.replace(/\{(\w+)\}/g, (_match, name) => vars[name] ?? '') : text;
+};
 const dispName = m => (S.lang === 'en' && m.nameEn) ? m.nameEn : m.name;
+const FACILITY_KEYS = ['facilityPhc', 'facilityTaluk', 'facilityDistrict', 'facilityDiscuss'];
+const facilityName = value => {
+  const key = FACILITY_KEYS.find(k => value === k || value === STRINGS.kn[k] || value === STRINGS.en[k]);
+  return key ? t(key) : String(value || '');
+};
 const fmtDay = d => S.lang === 'en' ? String(d).replace(/^ದಿನ\s*/i, 'Day ') : String(d).replace(/^Day\s*/i, 'ದಿನ ');
 const save = () => {
-  localStorage.setItem('ts', JSON.stringify({ lang: S.lang, mothers: S.mothers }));
-  fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asha: 'asha1', mothers: S.mothers }) }).catch(() => {});
+  localStorage.setItem('ts', JSON.stringify({ lang: S.lang }));
 };
+async function apiRequest(url, options = {}) {
+  const headers = { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
+  const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(body.error || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return body;
+}
 window.setLang = lang => {
   const next = lang === 'en' ? 'en' : 'kn';
   if (S.lang === next) return;
@@ -55,17 +73,53 @@ const toast = m => {
   clearTimeout(toast.h);
   toast.h = setTimeout(() => (e.style.display = 'none'), 3500);
 };
-const go = s => { stopVoice(true); S.screen = s; draw(); if (window.scrollTo) window.scrollTo(0, 0); };
-const speak = x => {
+const go = s => {
+  if (S.user && S.user.role === 'mother' && !['portal', 'request', 'requestSent', 'complaint'].includes(s)) s = 'portal';
+  if (S.user && S.user.role === 'asha' && ['home', 'motherLogin', 'ashaLogin'].includes(s)) s = 'asha';
+  if (!S.user && s === 'asha') s = 'ashaLogin';
+  if (!S.user && ['portal', 'request', 'requestSent', 'complaint', 'mother'].includes(s)) s = 'motherLogin';
+  stopVoice(true);
+  stopSpeaking();
+  S.screen = s;
+  draw();
+  if (window.scrollTo) window.scrollTo(0, 0);
+};
+// ---------- Speech output: pre-recorded Sarvam clips -> live Sarvam TTS -> browser voice (only if it has a matching voice) ----------
+let manifest = {}, player = null, ttsToken = 0;
+fetch('/assets/audio/manifest.json').then(r => (r.ok ? r.json() : {})).then(j => { manifest = j || {}; }).catch(() => {});
+const stopSpeaking = () => {
+  ttsToken++;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  if (player) { try { player.pause(); } catch (e) {} player = null; }
+};
+const playUrl = url => { player = new Audio(url); const p = player.play(); if (p && p.catch) p.catch(() => {}); };
+const kannadaVoice = () => {
+  try { return speechSynthesis.getVoices().find(v => /^kn\b/i.test(String(v.lang).replace('_', '-'))) || null; } catch (e) { return null; }
+};
+const browserSpeak = x => {
   try {
-    speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(x);
     u.lang = getLocale();
     u.rate = 0.88;
+    if (S.lang === 'kn') { const v = kannadaVoice(); if (!v) return false; u.voice = v; } // never read Kannada with a non-Kannada voice
     speechSynthesis.speak(u);
-  } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 };
-const triage = sg => sg.some(s => RED.includes(s)) ? 'red' : sg.length ? 'yel' : 'grn';
+const speak = async x => {
+  stopSpeaking();
+  const mine = ttsToken;
+  const file = manifest[S.lang] && manifest[S.lang][x];
+  if (file) return playUrl('/assets/audio/' + file);
+  if (S.hasServerTts) {
+    try {
+      const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: x, lang: S.lang }) });
+      if (r.ok) { const j = await r.json(); if (mine === ttsToken && j.audio) return playUrl('data:' + (j.mime || 'audio/mpeg') + ';base64,' + j.audio); }
+    } catch (e) {}
+  }
+  if (mine !== ttsToken) return;
+  if (!browserSpeak(x) && S.lang === 'kn') toast(t('noVoice'));
+};
 const lastTri = m => m.hist.length ? m.hist[m.hist.length - 1].tri : 'grn';
 const ord = { red: 0, yel: 1, grn: 2 };
 
@@ -261,6 +315,7 @@ async function toWav16k(blob) {
 
 async function rec(cb, draftTargetId = 'tx') {
   if (S.busy) return;
+  stopSpeaking(); // don't let the app's own voice leak into the microphone
   if (S.mr) { S.mr.stop(); return; }
   if (S.sr) { S.sr.stop(); return; }
 
@@ -343,6 +398,7 @@ function voiceWidget(onMicFn, draftId, placeholder, value, demoKey, onApplyFn, a
 // ---------- Shared UI Builders ----------
 function backTarget() {
   if (S.screen === 'mother' || S.screen === 'report') return 'asha';
+  if (['portal', 'request', 'requestSent', 'complaint'].includes(S.screen)) return 'portal';
   return 'home';
 }
 
@@ -359,6 +415,7 @@ const head = () => `<header class="topbar">
       </button>
     </div>
     <div class="topbar-right">
+      ${S.user ? `<span class="account-chip">${esc(dispName(S.user))}</span><button class="btn n sm" onclick="logout()">${t('logout')}</button>` : ''}
       <div class="lang-switch" role="group" aria-label="Language">
         <button class="lang-btn ${S.lang === 'kn' ? 'active' : ''}" onclick="setLang('kn')">ಕನ್ನಡ</button>
         <button class="lang-btn ${S.lang === 'en' ? 'active' : ''}" onclick="setLang('en')">EN</button>
@@ -369,6 +426,11 @@ const head = () => `<header class="topbar">
 </header>`;
 
 const signCard = (s, sel) => `<button class="sign-card ${sel ? 'sel' : ''}" onclick="tog('${s}')">
+  ${sel ? `<span class="sign-check">${SVG.check}</span>` : ''}
+  <span class="sign-icon-box">${SVG_SIGN[s]}</span>
+  <span>${t('s_' + s)}</span>
+</button>`;
+const requestSymptomCard = (s, sel) => `<button class="sign-card request-symptom-card ${sel ? 'selected' : ''}" onclick="tog('${s}')">
   ${sel ? `<span class="sign-check">${SVG.check}</span>` : ''}
   <span class="sign-icon-box">${SVG_SIGN[s]}</span>
   <span>${t('s_' + s)}</span>
@@ -413,12 +475,13 @@ function ambientBackdrop() {
 function draw() {
   if (document.documentElement) document.documentElement.lang = S.lang;
   document.title = t('docTitle');
-  const v = { home, mom, asha, mother, report }[S.screen]();
+  const v = { home, motherLogin, ashaLogin, portal, request, requestSent, complaint, asha, mother, report }[S.screen]();
   $('#app').innerHTML = ambientBackdrop() + head() + '<main class="shell">' + v + '</main>';
 }
 
 // ---------- Home Screen ----------
 function home() {
+  if (S.user) return S.user.role === 'mother' ? portal() : asha();
   const total = S.mothers.length;
   const urgent = S.mothers.filter(m => lastTri(m) !== 'grn').length;
   return `<section class="hero-card">
@@ -436,18 +499,18 @@ function home() {
   </section>
 
   <div class="role-grid">
-    <button class="role-card mom-card" onclick="startMom()">
+    <button class="role-card mom-card" onclick="go('motherLogin')">
       <span class="role-avatar"><img src="/assets/role-mother.jpg" alt="${t('mom')}"></span>
       <div class="role-body">
         <b>${t('mom')}</b>
         <div class="role-meta-pills">
-          <span class="mini-pill" style="background:var(--marigold-soft);color:#B45309">${t('momQuick')}</span>
+          <span class="mini-pill" style="background:var(--marigold-soft);color:#B45309">${t('motherPortal')}</span>
         </div>
       </div>
       <span class="role-cta">${t('momCta')} ${SVG.chev}</span>
     </button>
 
-    <button class="role-card asha-card" onclick="go('asha')">
+    <button class="role-card asha-card" onclick="go('ashaLogin')">
       <span class="role-avatar"><img src="/assets/role-asha.jpg" alt="${t('asha')}"></span>
       <div class="role-body">
         <b>${t('asha')}</b>
@@ -466,88 +529,303 @@ function home() {
   </div>`;
 }
 
-// ---------- Mother Check-in: talk -> ask -> confirm -> result ----------
-function startMom() {
-  S.d = { step: 'talk', text: '', signs: [], q: [], icons: false, temp: '', wt: '', bp: '' };
-  go('mom');
-  speak(t('hello'));
+// ---------- Mother portal and care request ----------
+function motherLogin() {
+  return `<div class="panel auth-panel">
+    <h2 class="dash-title">${t('motherLoginTitle')}</h2>
+    <p class="note">${t('assignedOnly')}</p>
+    <form onsubmit="motherLoginSubmit(event)">
+      <label class="field-label" for="mother-username">${t('username')}</label>
+      <input id="mother-username" autocomplete="username" required>
+      <label class="field-label" for="mother-password">${t('password')}</label>
+      <input id="mother-password" type="password" autocomplete="current-password" required>
+      <button class="btn lg" style="width:100%;margin-top:16px" type="submit">${t('login')}</button>
+    </form>
+    <p class="demo-hint">${t('demoCredentials')}</p>
+  </div>`;
 }
 
-function momSteps(step) {
-  const idx = { talk: 0, ask: 1, confirm: 1, result: 2 }[step] || 0;
-  return `<div class="stepper">${[t('step1'), t('step2'), t('step3')].map((lbl, i) =>
-    `<div class="step-item ${i === idx ? 'on' : (i < idx ? 'done' : '')}">
-      <span class="step-num">${i < idx ? SVG.check : i + 1}</span>
-      <span>${lbl}</span>
-    </div>`).join('')}</div>`;
+function ashaLogin() {
+  return `<div class="panel auth-panel">
+    <h2 class="dash-title">${t('ashaLoginTitle')}</h2>
+    <p class="note">${t('ashaAssignedOnly')}</p>
+    <form onsubmit="ashaLoginSubmit(event)">
+      <label class="field-label" for="asha-username">${t('username')}</label>
+      <input id="asha-username" autocomplete="username" required>
+      <label class="field-label" for="asha-password">${t('password')}</label>
+      <input id="asha-password" type="password" autocomplete="current-password" required>
+      <button class="btn lg" style="width:100%;margin-top:16px" type="submit">${t('login')}</button>
+    </form>
+    <p class="demo-hint">${t('ashaDemoCredentials')}</p>
+  </div>`;
 }
 
-function mom() {
-  const d = S.d;
-  const bar = momSteps(d.step);
-  if (d.step === 'talk') {
-    return `${bar}
-    <div class="prompt-banner">
-      <p>${t('hello')}</p>
-      <button class="speak-chip" aria-label="${t('listen')}" onclick="speak(L.hello)">${SVG.speaker}</button>
-    </div>
-    ${voiceWidget("rec(heard,'tx')", 'tx', t('type'), d.text, 'demoT', "heard($('#tx').value)", t('next'))}
-    <div class="panel">
-      <p class="hint">${t('pics')}</p>
-      <div class="sign-grid">${SIGNS.map(s => signCard(s, d.signs.includes(s))).join('')}</div>
-      ${(d.icons || d.signs.length) ? `<button class="btn y lg" style="width:100%;margin-top:16px" onclick="heard('')">${t('next')} ${SVG.chev}</button>` : ''}
-    </div>`;
+window.ashaLoginSubmit = async event => {
+  event.preventDefault();
+  await loginSubmit('asha');
+};
+
+window.motherLoginSubmit = async event => {
+  event.preventDefault();
+  await loginSubmit('mother');
+};
+
+async function loginSubmit(role) {
+  const id = role === 'asha' ? 'asha-username' : 'mother-username';
+  const passwordId = role === 'asha' ? 'asha-password' : 'mother-password';
+  const login = $('#'+id)?.value.trim().toLowerCase() || '';
+  const password = $('#'+passwordId)?.value || '';
+  try {
+    const result = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ role, username: login, password })
+    });
+    S.user = result.user;
+    if (role === 'asha') {
+      await loadAshaData();
+      go('asha');
+    } else {
+      go('portal');
+    }
+  } catch (error) {
+    toast(error.message || t('loginFailed'));
   }
-  if (d.step === 'ask') {
-    const s = d.q[0];
-    return `${bar}
-    <div class="ask-card">
-      <div class="ask-icon-box">${SVG_SIGN[s]}</div>
-      <h2>${t('s_' + s)}</h2>
-      <p>${t('ask')}</p>
-      <button class="speak-chip" style="margin:14px auto 0" aria-label="${t('listen')}" onclick="speak(t('s_${s}') + '? ' + t('ask'))">${SVG.speaker}</button>
-    </div>
-    <div class="row">
-      <button class="btn y lg" onclick="ans(true)">${SVG.checkLg} ${t('yes')}</button>
-      <button class="btn n lg" onclick="ans(false)">${SVG.xLg} ${t('no')}</button>
-    </div>`;
+}
+
+window.logout = async () => {
+  try {
+    await apiRequest('/api/auth/logout', { method: 'POST' });
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
   }
-  if (d.step === 'confirm') {
-    const vTags = [
-      d.temp ? `${SVG.temp} ${esc(d.temp)}°F` : '',
-      d.wt ? `${SVG.wt} ${esc(d.wt)} ${t('kgUnit')}` : '',
-      d.bp ? `${SVG.bp} ${esc(d.bp)}` : ''
-    ].filter(Boolean);
-    return `${bar}<div class="panel">
-      <p class="hint">${t('heard')}:</p>
-      ${d.text ? `<div class="quote-box">“${esc(d.text)}”</div>` : ''}
-      ${vTags.length ? `<div class="tags">${vTags.map(x => `<span class="tag">${x}</span>`).join('')}</div>` : ''}
-      ${d.signs.length
-        ? `<div class="sign-grid" style="margin-top:12px">${d.signs.map(s => signCard(s, 1)).join('')}</div>`
-        : `<div class="tags" style="margin-top:10px"><span class="tag" style="background:var(--leaf-soft);color:var(--leaf);border-color:var(--leaf-border)">${SVG.check} ${t('none')}</span></div>`}
-      <p class="section-prompt" style="margin:18px 0 12px">${t('ok')}</p>
-      <div class="row">
-        <button class="btn y lg" onclick="finish()">${SVG.checkLg} ${t('yes')}</button>
-        <button class="btn n lg" onclick="S.d.step='talk';draw()">${SVG.xLg} ${t('no')}</button>
-      </div>
-    </div>`;
-  }
-  const tri = d.tri, M = { red: 'redM', yel: 'yelM', grn: 'grnM' }[tri];
-  const triIcon = { red: SVG.alert, yel: SVG.visitIcon, grn: SVG.safeIcon }[tri];
-  return `${bar}
-  <div class="tri-card t-${tri}">
-    <div class="tri-head">
-      <span class="tri-icon">${triIcon}</span>
-      <h2>${t(tri)}</h2>
+  S.user = null;
+  S.mothers = [];
+  S.requestDraft = null;
+  S.lastRequestId = null;
+  go('home');
+};
+
+async function loadAshaData() {
+  const data = await apiRequest('/api/asha/mothers');
+  S.mothers = data.mothers;
+}
+
+function currentMother() {
+  return S.user && S.user.role === 'mother' ? S.user : null;
+}
+
+function portal() {
+  const m = currentMother();
+  if (!m) return `<div class="panel"><p>${t('sessionExpired')}</p><button class="btn" onclick="go('motherLogin')">${t('login')}</button></div>`;
+  const requests = m.requests || [];
+  return `<section class="portal-welcome">
+    <p class="eyebrow">${t('motherPortal')}</p>
+    <h2>${t('welcomeMother', { name: esc(dispName(m)) })}</h2>
+    <p>${t('portalIntro')}</p>
+    <button class="btn lg" style="width:100%" onclick="startRequest()">${SVG.plus} ${t('newRequest')}</button>
+  </section>
+  <div class="panel">
+    <h3 class="panel-title">${t('myRequests')}</h3>
+    ${requests.length ? `<div class="request-history">${requests.slice().reverse().map(r => motherRequestRow(m, r)).join('')}</div>` : `<p class="note">${t('noRequests')}</p>`}
+  </div>`;
+}
+
+function motherRequestRow(m, r) {
+  const elapsed = Date.now() - new Date(r.createdAt).getTime();
+  const phone = m.ashaPhone && /^\+?[0-9\s()-]{8,20}$/.test(m.ashaPhone);
+  const canCall = elapsed >= 10 * 60 * 60 * 1000 && !r.visitedAt;
+  const visitedOnTime = r.visitedAt && new Date(r.visitedAt).getTime() <= new Date(r.createdAt).getTime() + 24 * 60 * 60 * 1000;
+  const canComplain = elapsed >= 24 * 60 * 60 * 1000 && !visitedOnTime && !r.complaintAt;
+  return `<article class="request-row">
+    <b>${esc(r.description)}</b>
+    <span>${esc(t('target_' + r.target))} · ${esc(r.symptoms.map(s => t('s_' + s)).join(', ') || t('noSymptomsListed'))} · ${esc(facilityName(r.facility))} · ${esc(new Date(r.createdAt).toLocaleString(getLocale()))}</span>
+    <span class="request-state">${r.complaintAt ? t('complaintRaised') : r.visitedAt ? t('visitRecorded') : t('requestSentStatus')}</span>
+    ${phone && canCall ? `<a href="tel:${esc(m.ashaPhone.replace(/[^\d+]/g, ''))}">${t('callAsha')}</a>` : ''}
+    ${canComplain ? `<button class="btn n sm" onclick="raiseComplaint('${esc(r.id)}')">${t('raiseComplaint')}</button>` : ''}
+  </article>`;
+}
+
+function startRequest() {
+  S.requestDraft = { target: '', description: '', symptoms: [], facility: '' };
+  go('request');
+}
+
+function request() {
+  const d = S.requestDraft;
+  if (!d || !currentMother()) return `<div class="panel"><p>${t('sessionExpired')}</p><button class="btn" onclick="go('motherLogin')">${t('login')}</button></div>`;
+  if (!d.step) d.step = 1;
+  const symptoms = d.target === 'mother' ? ['bleed', 'fever', 'head', 'fits']
+    : d.target === 'child' ? ['fever', 'feed', 'breath', 'fits', 'jaun'] : SIGNS;
+  if (d.step === 1) return `<div class="panel">
+    <p class="eyebrow">${t('requestStep', { step: 1 })}</p>
+    <div class="prompt-row"><h2>${t('whoNeedsHelp')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('whoNeedsHelp'))">${SVG.speaker}</button></div>
+    <div class="choice-grid">
+      ${['mother', 'child', 'both'].map(target => `<button class="choice-card ${d.target === target ? 'selected' : ''}" onclick="setRequestTarget('${target}')">${t('target_' + target)}</button>`).join('')}
     </div>
-    <p>${t(M)}</p>
+    <label class="field-label" for="request-description">${t('describeProblem')}</label>
+    ${voiceWidget("rec(applyMotherProblem,'request-description')", 'request-description', t('problemPlaceholder'), d.description, 'motherProblemExample', "applyMotherProblem($('#request-description').value)", t('applyText'))}
+    <button class="btn lg" style="width:100%;margin-top:14px" onclick="requestNext(2)">${t('next')} ${SVG.chev}</button>
+  </div>`;
+  if (d.step === 2) return `<div class="panel">
+    <p class="eyebrow">${t('requestStep', { step: 2 })}</p>
+    <div class="prompt-row"><h2>${t('symptomsTitle')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('symptomsTitle')+' '+t('symptomsHint'))">${SVG.speaker}</button></div>
+    <p class="note">${t('symptomsHint')}</p>
+    <div class="sign-grid">${symptoms.map(s => requestSymptomCard(s, d.symptoms.includes(s))).join('')}</div>
+    <button class="btn lg" style="width:100%;margin-top:16px" onclick="requestNext(3)">${t('next')} ${SVG.chev}</button>
+  </div>`;
+  return `<div class="panel">
+    <p class="eyebrow">${t('requestStep', { step: 3 })}</p>
+    <div class="prompt-row"><h2>${t('facilityTitle')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('facilityTitle')+' '+t('facilityHint'))">${SVG.speaker}</button></div>
+    <p class="note">${t('facilityHint')}</p>
+    <label class="field-label" for="request-facility">${t('facilityTitle')}</label>
+    <select id="request-facility" onchange="S.requestDraft.facility=this.value">
+      <option value="">${t('chooseFacility')}</option>
+      ${FACILITY_KEYS.map(k => `<option value="${k}" ${d.facility === k || d.facility === t(k) ? 'selected' : ''}>${t(k)}</option>`).join('')}
+    </select>
+    <button class="btn lg" style="width:100%;margin-top:16px" onclick="submitRequest()">${t('sendRequest')}</button>
+  </div>`;
+}
+
+window.applyMotherProblem = raw => {
+  const text = String(raw ?? $('#request-description')?.value ?? '').trim();
+  if (!text || !S.requestDraft) { fail(); return; }
+  S.requestDraft.description = text;
+  draw();
+};
+
+window.setRequestTarget = target => {
+  S.requestDraft.description = $('#request-description')?.value || S.requestDraft.description;
+  S.requestDraft.target = target;
+  S.requestDraft.symptoms = [];
+  draw();
+};
+
+window.requestNext = step => {
+  const d = S.requestDraft;
+  if (step === 2) {
+    d.description = ($('#request-description')?.value || '').trim();
+    if (!d.target || !d.description) { toast(t('problemRequired')); return; }
+  }
+  if (step === 3 && !d.symptoms.length) {
+    if (!window.confirm(t('noSymptomsConfirm'))) return;
+  }
+  d.step = step;
+  draw();
+};
+
+window.submitRequest = async () => {
+  const m = currentMother(), d = S.requestDraft;
+  d.facility = $('#request-facility')?.value || d.facility;
+  if (!m || !d.facility) { toast(t('chooseFacility')); return; }
+  const inferred = parseSpeech(d.description).signs;
+  const signs = [...new Set([...d.symptoms, ...inferred])];
+  try {
+    const result = await apiRequest('/api/mother/requests', {
+      method: 'POST',
+      body: JSON.stringify({ target: d.target, description: d.description, symptoms: signs, facility: d.facility })
+    });
+    m.requests = [...(m.requests || []), result.request];
+    S.lastRequestId = result.request.id;
+    S.requestDraft = null;
+    go('requestSent');
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
+};
+
+function requestSent() {
+  const m = currentMother();
+  const req = m && (m.requests || []).find(r => r.id === S.lastRequestId);
+  if (!m || !req) return `<div class="panel"><p>${t('sessionExpired')}</p><button class="btn" onclick="go('portal')">${t('back')}</button></div>`;
+  const phone = m.ashaPhone && /^\+?[0-9\s()-]{8,20}$/.test(m.ashaPhone);
+  const elapsed = Date.now() - new Date(req.createdAt).getTime();
+  const canCall = elapsed >= 10 * 60 * 60 * 1000 && !req.visitedAt;
+  const visitedOnTime = req.visitedAt && new Date(req.visitedAt).getTime() <= new Date(req.createdAt).getTime() + 24 * 60 * 60 * 1000;
+  const canComplain = elapsed >= 24 * 60 * 60 * 1000 && !visitedOnTime && !req.complaintAt;
+  return `<section class="request-confirmation">
+    <span class="confirmation-check">${SVG.checkLg}</span>
+    <div class="prompt-row"><h2>${t('requestReceived')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('requestReceivedBody')+' '+t('followUpBody'))">${SVG.speaker}</button></div>
+    <p>${t('requestReceivedBody')}</p>
+  </section>
+  <div class="panel followup-panel">
+    <h3>${t('followUpTitle')}</h3>
+    <p>${t('followUpBody')}</p>
+    ${req.visitedAt
+      ? `<p class="note">${t('visitRecorded')}</p>`
+      : phone && canCall
+        ? `<a class="btn n lg call-worker" href="tel:${esc(m.ashaPhone.replace(/[^\d+]/g, ''))}">${SVG.phone} ${t('callAsha')}</a>`
+        : `<p class="note">${phone ? t('callAfter10') : t('contactUnavailable')}</p>`}
+    ${canComplain
+      ? `<button class="btn n lg" style="width:100%;margin-top:10px" onclick="raiseComplaint('${esc(req.id)}')">${t('raiseComplaint')}</button>`
+      : req.visitedAt ? `<p class="note">${t('visitRecorded')}</p>` : `<p class="note">${t('complaintAfter24')}</p>`}
   </div>
-  ${tri === 'red' ? `<a href="tel:108"><button class="call108-btn">${SVG.phone} ${t('call108')}</button></a>` : ''}
-  <div class="disclaimer-box">${SVG.info}<span>${t('note')}</span></div>
-  <button class="btn lg" style="width:100%" onclick="go('home')">${t('back')}</button>`;
+  <div class="disclaimer-box">${SVG.info}<span>${t('screeningDisclaimer')}</span></div>
+  <button class="btn lg" style="width:100%" onclick="go('portal')">${t('backToPortal')}</button>`;
 }
+
+window.raiseComplaint = id => {
+  const m = currentMother(), req = m && (m.requests || []).find(r => r.id === id);
+  const visitedOnTime = req && req.visitedAt && new Date(req.visitedAt).getTime() <= new Date(req.createdAt).getTime() + 24 * 60 * 60 * 1000;
+  if (!req || Date.now() - new Date(req.createdAt).getTime() < 24 * 60 * 60 * 1000 || visitedOnTime || req.complaintAt) {
+    toast(t('complaintAfter24'));
+    return;
+  }
+  S.complaintDraft = { requestId: id, note: '', submitted: false };
+  go('complaint');
+};
+
+function complaint() {
+  const draft = S.complaintDraft;
+  if (!draft || !currentMother()) return `<div class="panel"><p>${t('sessionExpired')}</p><button class="btn" onclick="go('motherLogin')">${t('login')}</button></div>`;
+  if (draft.submitted) return `<section class="request-confirmation">
+    <span class="confirmation-check">${SVG.checkLg}</span>
+    <h2>${t('complaintSaved')}</h2>
+    <p>${t('complaintStoredOnly')}</p>
+    <button class="btn lg" onclick="go('portal')">${t('backToPortal')}</button>
+  </section>`;
+  return `<div class="panel">
+    <div class="prompt-row"><h2>${t('complaintTitle')}</h2><button class="speak-chip" aria-label="${t('listen')}" onclick="speak(t('complaintTitle')+' '+t('complaintPrompt'))">${SVG.speaker}</button></div>
+    <p class="note">${t('complaintPrompt')}</p>
+    ${voiceWidget("rec(applyComplaintNote,'complaint-note')", 'complaint-note', t('complaintPlaceholder'), draft.note, 'complaintExample', "applyComplaintNote($('#complaint-note').value)", t('applyText'))}
+    <button class="btn lg" style="width:100%;margin-top:14px" onclick="submitComplaint()">${t('submitComplaint')}</button>
+  </div>`;
+}
+
+window.applyComplaintNote = raw => {
+  const text = String(raw ?? $('#complaint-note')?.value ?? '').trim();
+  if (!text || !S.complaintDraft) { fail(); return; }
+  S.complaintDraft.note = text;
+  draw();
+};
+
+window.submitComplaint = async () => {
+  const draft = S.complaintDraft;
+  draft.note = ($('#complaint-note')?.value || draft.note || '').trim();
+  if (!draft.note) { toast(t('complaintRequired')); return; }
+  try {
+    const result = await apiRequest(`/api/mother/requests/${encodeURIComponent(draft.requestId)}/complaint`, {
+      method: 'POST',
+      body: JSON.stringify({ note: draft.note })
+    });
+    const request = (S.user.requests || []).find(item => item.id === draft.requestId);
+    if (request) request.complaintAt = result.complaint.createdAt;
+    draft.submitted = true;
+    draw();
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
+};
 
 window.tog = s => {
+  if (S.screen === 'request' && S.requestDraft && S.requestDraft.step === 2) {
+    const symptoms = S.requestDraft.target === 'mother' ? ['bleed', 'fever', 'head', 'fits']
+      : S.requestDraft.target === 'child' ? ['fever', 'feed', 'breath', 'fits', 'jaun'] : SIGNS;
+    if (!symptoms.includes(s)) return;
+    const i = S.requestDraft.symptoms.indexOf(s);
+    i < 0 ? S.requestDraft.symptoms.push(s) : S.requestDraft.symptoms.splice(i, 1);
+    draw();
+    return;
+  }
   if (S.screen === 'mother') {
     S.vs = S.vs || [];
     const i = S.vs.indexOf(s);
@@ -558,53 +836,6 @@ window.tog = s => {
   const a = S.d.signs, i = a.indexOf(s);
   i < 0 ? a.push(s) : a.splice(i, 1);
   draw();
-};
-
-window.heard = x => {
-  const d = S.d;
-  const txt = (x || $('#tx')?.value || '').trim();
-  if (!txt && !d.signs.length && !d.icons) { fail(); return; }
-  if (txt) {
-    d.text = txt;
-    const p = parseSpeech(txt);
-    p.signs.forEach(s => !d.signs.includes(s) && d.signs.push(s));
-    if (p.temp) d.temp = p.temp;
-    if (p.wt) d.wt = p.wt;
-    if (p.bp) d.bp = p.bp;
-    if (p.emerg) { d.signs.push('bleed'); return finish(); }
-  }
-  d.q = ['bleed', 'fever', 'feed', 'breath'].filter(s => !d.signs.includes(s));
-  d.step = d.icons ? 'confirm' : 'ask';
-  if (!d.q.length) d.step = 'confirm';
-  draw();
-  if (d.step === 'ask') speak(t('s_' + d.q[0]) + '? ' + t('ask'));
-};
-
-window.ans = y => {
-  const d = S.d, s = d.q.shift();
-  if (y) d.signs.push(s);
-  if (d.q.length) { draw(); speak(t('s_' + d.q[0])); }
-  else { d.step = 'confirm'; draw(); speak(t('ok')); }
-};
-
-window.finish = () => {
-  const d = S.d;
-  d.signs = [...new Set(d.signs)];
-  d.tri = triage(d.signs);
-  d.step = 'result';
-  const m = S.mothers[0];
-  m.hist.push({
-    d: t('day') + ' ' + m.day,
-    signs: d.signs,
-    tri: d.tri,
-    txt: d.text,
-    ...(d.temp ? { temp: d.temp } : {}),
-    ...(d.wt ? { wt: d.wt } : {}),
-    ...(d.bp ? { bp: d.bp } : {})
-  });
-  save();
-  draw();
-  speak(t({ red: 'redM', yel: 'yelM', grn: 'grnM' }[d.tri]));
 };
 
 // ---------- ASHA Dashboard ----------
@@ -625,16 +856,23 @@ window.toggleAddForm = () => {
   draw();
 };
 
-window.addMotherRecord = () => {
+window.addMotherRecord = async () => {
   const name = ($('#new-name')?.value || '').trim();
-  const day = Number($('#new-day')?.value || 1);
   if (!name) { toast(t('motherName')); return; }
-  const id = Math.max(0, ...S.mothers.map(m => m.id)) + 1;
-  S.mothers.unshift({ id, name, day: Math.max(1, Math.round(day) || 1), hist: [], ref: false });
-  S.showAdd = false;
-  save();
-  toast('✔ ' + name);
-  draw();
+  const phone = ($('#new-asha-phone')?.value || '').trim();
+  if (!/^\+?[0-9\s()-]{8,20}$/.test(phone)) { toast(t('validPhone')); return; }
+  try {
+    const result = await apiRequest('/api/asha/mothers', {
+      method: 'POST',
+      body: JSON.stringify({ name, day: $('#new-day')?.value, ashaPhone: phone })
+    });
+    S.createdCredentials = { name, ...result.credentials };
+    await loadAshaData();
+    S.showAdd = false;
+    draw();
+  } catch (error) {
+    toast(error.message || t('credentialError'));
+  }
 };
 
 function filteredMothers() {
@@ -679,6 +917,8 @@ window.onSearchInput = val => {
 function asha() {
   const all = S.mothers;
   const cnt = k => all.filter(m => lastTri(m) === k).length;
+  const requests = all.flatMap(m => (m.requests || []).map(r => ({ mother: m, request: r })))
+    .sort((a, b) => Number(!!b.request.complaintAt) - Number(!!a.request.complaintAt) || new Date(a.request.createdAt) - new Date(b.request.createdAt));
   return `<div class="dash-top">
     <h2 class="dash-title">${t('dash')}</h2>
     <div class="dash-actions">
@@ -693,11 +933,34 @@ function asha() {
       <input id="new-name" placeholder="${t('motherNamePh')}" aria-label="${t('motherName')}">
       <input id="new-day" type="number" min="1" max="180" value="1" style="max-width:120px" aria-label="${t('postpartumDay')}">
     </div>
+    <label class="field-label" for="new-asha-phone">${t('ashaPhone')}</label>
+    <input id="new-asha-phone" type="tel" inputmode="tel" placeholder="${t('ashaPhonePlaceholder')}" required>
     <div class="row">
       <button class="btn sm y" onclick="addMotherRecord()">${t('addSave')}</button>
       <button class="btn sm n" onclick="toggleAddForm()">${t('cancel')}</button>
     </div>
   </div>` : ''}
+  ${S.createdCredentials ? `<div class="credential-card">
+    <h3>${t('accountCreated')}</h3>
+    <p>${t('shareCredentials')}</p>
+    <p><b>${t('name')}:</b> ${esc(S.createdCredentials.name)}<br>
+      <b>${t('username')}:</b> <code>${esc(S.createdCredentials.username)}</code><br>
+      <b>${t('password')}:</b> <code>${esc(S.createdCredentials.password)}</code></p>
+    <button class="btn n sm" onclick="S.createdCredentials=null;draw()">${t('dismiss')}</button>
+  </div>` : ''}
+
+  <section class="panel">
+    <h3 class="panel-title">${t('incomingRequests')}</h3>
+    ${requests.length ? `<div class="request-history">${requests.map(({ mother: m, request: r }) => `
+      <article class="request-row ${r.complaintAt ? 'complaint-row' : ''}">
+        <div class="request-row-head"><b>${esc(dispName(m))}</b><span class="request-state">${r.complaintAt ? t('complaintRaised') : t('requestReceived')}</span></div>
+        <span>${esc(t('target_' + r.target))}: ${esc(r.description)}</span>
+        <span>${esc(r.symptoms.map(s => t('s_' + s)).join(', ') || t('noSymptomsListed'))} · ${esc(facilityName(r.facility))}</span>
+        <span>${esc(new Date(r.createdAt).toLocaleString(getLocale()))}${r.complaintAt ? ` · ${t('complaintAt')} ${esc(new Date(r.complaintAt).toLocaleString(getLocale()))}` : ''}</span>
+        ${r.severity === 'red' ? `<strong class="staff-priority">${t('staffPriority')}</strong>` : ''}
+        ${r.visitedAt ? `<span class="request-state">${t('visitRecorded')}: ${esc(new Date(r.visitedAt).toLocaleString(getLocale()))}</span>` : `<button class="btn n sm" onclick="recordRequestVisit('${esc(r.id)}')">${t('markVisited')}</button>`}
+      </article>`).join('')}</div>` : `<p class="note">${t('noRequests')}</p>`}
+  </section>
 
   <div class="filter-grid">
     <button class="kpi-btn ${S.filter === 'all' ? 'active' : ''}" onclick="setFilter('all')">
@@ -739,6 +1002,17 @@ window.applyVisitVoice = raw => {
   p.signs.forEach(s => !S.vs.includes(s) && S.vs.push(s));
   if (p.emerg && !S.vs.includes('bleed')) S.vs.push('bleed');
   draw();
+};
+
+window.recordRequestVisit = async id => {
+  try {
+    await apiRequest(`/api/asha/requests/${encodeURIComponent(id)}/visited`, { method: 'POST' });
+    await loadAshaData();
+    draw();
+    toast('✔ ' + t('visitRecorded'));
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
 };
 
 function mother() {
@@ -803,29 +1077,43 @@ function mother() {
   </div>`;
 }
 
-window.saveVisit = () => {
+window.saveVisit = async () => {
   const m = S.mothers.find(x => x.id === S.cur), sg = S.vs || [];
-  m.hist.push({
+  const bpVal = S.v.bp || $('#bpr')?.value || '';
+  const visit = {
     d: t('day') + ' ' + m.day,
     signs: [...sg],
-    tri: triage(sg),
+    tri: triage(sg, bpVal),
     txt: S.v.txt || '',
     temp: S.v.temp || $('#tmp')?.value || '',
     wt: S.v.wt || $('#wgt')?.value || '',
-    bp: S.v.bp || $('#bpr')?.value || ''
-  });
-  S.vs = [];
-  S.v = { temp: '', wt: '', bp: '', txt: '' };
-  save();
-  toast('✔ ' + t('save'));
-  go('asha');
+    bp: bpVal
+  };
+  try {
+    await apiRequest(`/api/asha/mothers/${encodeURIComponent(m.username)}/visits`, {
+      method: 'POST',
+      body: JSON.stringify(visit)
+    });
+    S.vs = [];
+    S.v = { temp: '', wt: '', bp: '', txt: '' };
+    await loadAshaData();
+    toast('✔ ' + t('save'));
+    go('asha');
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
 };
 
-window.refer = () => {
-  S.mothers.find(x => x.id === S.cur).ref = true;
-  save();
-  toast('✔ ' + t('refd'));
-  go('asha');
+window.refer = async () => {
+  const mother = S.mothers.find(x => x.id === S.cur);
+  try {
+    await apiRequest(`/api/asha/mothers/${encodeURIComponent(mother.username)}/refer`, { method: 'POST' });
+    await loadAshaData();
+    toast('✔ ' + t('refd'));
+    go('asha');
+  } catch (error) {
+    toast(error.message || t('requestFailed'));
+  }
 };
 
 // ---------- Monthly Report ----------
@@ -881,5 +1169,18 @@ window.csv = () => {
   a.click();
 };
 
-fetch('/api/health').then(r => r.json()).then(j => { S.hasServerStt = !!j.stt; draw(); }).catch(() => { S.hasServerStt = false; });
+async function restoreSession() {
+  try {
+    const result = await apiRequest('/api/auth/session');
+    S.user = result.user;
+    if (S.user.role === 'asha') await loadAshaData();
+    go(S.user.role === 'mother' ? 'portal' : 'asha');
+  } catch (error) {
+    if (error.status !== 401) toast(error.message || t('requestFailed'));
+    draw();
+  }
+}
+
+fetch('/api/health').then(r => r.json()).then(j => { S.hasServerStt = !!j.stt; S.hasServerTts = !!j.tts; draw(); }).catch(() => { S.hasServerStt = false; });
 draw();
+restoreSession();

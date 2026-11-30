@@ -1,4 +1,4 @@
-// ThayiSakhi server: Kannada-only PWA + Sarvam AI (saaras:v4) speech-to-text proxy + sync store
+// ThayiSakhi server: bilingual PWA, authenticated prototype records, and Sarvam voice proxy
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -15,16 +15,19 @@ try {
 } catch {}
 
 const app = express();
-const store = {}; // in-memory sync store (prototype)
+const PORT = Number(process.env.PORT) || 3000;
 
-const SARVAM_ENDPOINT = 'https://api.sarvam.ai/speech-to-text';
+const { synthesize } = require('./lib/sarvam-tts');
+const { router: apiRouter, ready } = require('./lib/api');
+const SARVAM_ENDPOINT = (process.env.SARVAM_BASE_URL || 'https://api.sarvam.ai') + '/speech-to-text';
 const KANNADA_KEYTERMS = [
   'ತಾಯಿಸಖಿ', 'ಆಶಾ', 'ರಕ್ತಸ್ರಾವ', 'ಜ್ವರ', 'ತಲೆನೋವು', 'ಕಣ್ಣು ಮಂಜು',
   'ಎದೆಹಾಲು', 'ಮಗು ಹಾಲು ಕುಡಿಯುತ್ತಿಲ್ಲ', 'ಉಸಿರಾಟ', 'ಸೆಳೆತ', 'ಕಾಮಾಲೆ',
   'ಹಳದಿ', 'ಪ್ರಜ್ಞೆ ಇಲ್ಲ', 'ತೂಕ', 'ರಕ್ತದೊತ್ತಡ'
 ];
 
-app.use(express.json({ limit: '2mb' }));
+app.disable('x-powered-by');
+app.use(express.json({ limit: '32kb' }));
 
 // Serve only safe frontend assets (never expose .env or server.js)
 for (const file of ['index.html', 'app.js', 'i18n.js', 'style.css']) {
@@ -32,6 +35,7 @@ for (const file of ['index.html', 'app.js', 'i18n.js', 'style.css']) {
 }
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.use(apiRouter);
 
 async function transcribeSarvam(body, ctype, lang = 'kn') {
   const model = process.env.SARVAM_MODEL || 'saaras:v4';
@@ -60,7 +64,8 @@ app.get('/api/health', (_req, res) =>
     lang: 'kn',
     provider: process.env.SARVAM_API_KEY ? 'sarvam' : null,
     model: process.env.SARVAM_MODEL || 'saaras:v4',
-    stt: !!process.env.SARVAM_API_KEY
+    stt: !!process.env.SARVAM_API_KEY,
+    tts: !!process.env.SARVAM_API_KEY
   })
 );
 
@@ -76,14 +81,32 @@ app.post('/api/stt', express.raw({ type: () => true, limit: '15mb' }), async (re
   }
 });
 
-// Offline-first sync: phone pushes its records when online
-app.post('/api/sync', (req, res) => { store[req.body.asha || 'asha1'] = req.body; res.json({ saved: true }); });
-app.get('/api/sync/:id', (req, res) => res.json(store[req.params.id] || {}));
+// Natural Kannada/English speech via Sarvam Bulbul (client falls back to pre-recorded clips / browser voice)
+app.post('/api/tts', async (req, res) => {
+  if (!process.env.SARVAM_API_KEY) return res.status(501).json({ error: 'SARVAM_API_KEY not set' });
+  const text = String((req.body && req.body.text) || '').trim().slice(0, 500);
+  if (!text) return res.status(400).json({ error: 'text required' });
+  try {
+    const out = await synthesize(text, req.body.lang === 'en' ? 'en' : 'kn');
+    res.json({ audio: out.base64, mime: out.mime });
+  } catch (e) {
+    console.error('[tts] Sarvam text-to-speech failed:', e.message || e);
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
 
 if (require.main === module) {
-  app.listen(3000, () =>
-    console.log('ThayiSakhi (kn) on :3000, Sarvam STT:', process.env.SARVAM_API_KEY ? 'ON' : 'not set (browser kn-IN fallback)')
-  );
+  ready.then(() => {
+    app.listen(PORT, () =>
+      console.log(
+        `ThayiSakhi (kn/en) on :${PORT}; data store:`,
+        process.env.DYNAMODB_TABLE ? `DynamoDB (${process.env.AWS_REGION || 'ap-south-1'})` : 'local file'
+      )
+    );
+  }).catch(error => {
+    console.error('ThayiSakhi data store failed to initialize:', error.message || error);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = { app, transcribeSarvam };
