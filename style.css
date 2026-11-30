@@ -337,33 +337,8 @@ a { text-decoration: none; color: inherit; }
   box-shadow: 0 2px 6px rgba(15, 92, 94, 0.22);
 }
 
-.engine-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  background: var(--teal-soft);
-  color: var(--teal-dark);
-  border: 1px solid var(--teal-border);
-  border-radius: 999px;
-  padding: 6px 11px;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  flex: none;
-}
-
 @media (max-width: 520px) {
   .brand-sub { display: none; }
-  .engine-pill span:last-child { display: none; }
-  .engine-pill { padding: 6px 8px; }
-}
-
-.live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #10B981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
 
 /* Main Container */

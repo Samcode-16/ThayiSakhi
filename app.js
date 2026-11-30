@@ -419,7 +419,6 @@ const head = () => `<header class="topbar">
         <button class="lang-btn ${S.lang === 'kn' ? 'active' : ''}" onclick="setLang('kn')">ಕನ್ನಡ</button>
         <button class="lang-btn ${S.lang === 'en' ? 'active' : ''}" onclick="setLang('en')">EN</button>
       </div>
-      <span class="engine-pill" title="${S.hasServerStt ? t('engSarvam') : t('engBrowser')}"><span class="live-dot"></span><span>${S.hasServerStt ? t('engSarvam') : t('engBrowser')}</span></span>
     </div>
   </div>
 </header>`;
