@@ -9,7 +9,7 @@
     "audio": "node scripts/generate-audio.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1180.0",

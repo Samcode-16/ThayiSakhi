@@ -3,10 +3,10 @@
   "version": 2,
   "functions": {
     "api/index.js": {
-      "includeFiles": "{index.html,app.js,i18n.js,style.css,manifest.webmanifest,assets/**}"
+      "includeFiles": "assets/**"
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api/index" }
+    { "source": "/(.*)", "destination": "/api/index.js" }
   ]
 }

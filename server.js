@@ -46,11 +46,18 @@ app.use((_req, res, next) => {
 app.use(express.json({ limit: '32kb' }));
 
 // Serve only safe frontend assets (never expose .env or server.js)
-for (const file of ['index.html', 'app.js', 'i18n.js', 'style.css', 'manifest.webmanifest']) {
-  app.get('/' + file, (_req, res) => res.sendFile(path.join(__dirname, file)));
+const staticFiles = {
+  '/': path.join(__dirname, 'index.html'),
+  '/index.html': path.join(__dirname, 'index.html'),
+  '/app.js': path.join(__dirname, 'app.js'),
+  '/i18n.js': path.join(__dirname, 'i18n.js'),
+  '/style.css': path.join(__dirname, 'style.css'),
+  '/manifest.webmanifest': path.join(__dirname, 'manifest.webmanifest')
+};
+for (const [route, filePath] of Object.entries(staticFiles)) {
+  app.get(route, (_req, res) => res.sendFile(filePath));
 }
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
-app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.use(apiRouter);
 
 async function transcribeSarvam(body, ctype, lang = 'kn') {
